@@ -31,6 +31,7 @@ import pt.ubi.di.pdm.modadebolsa.data.ValoresTecido;
 import pt.ubi.di.pdm.modadebolsa.data.repository.RepositoryProvider;
 import pt.ubi.di.pdm.modadebolsa.data.repository.TecidoRepository;
 import pt.ubi.di.pdm.modadebolsa.databinding.ActivityListaTecidosBinding;
+import pt.ubi.di.pdm.modadebolsa.ui.ChipsFiltro;
 import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
 import pt.ubi.di.pdm.modadebolsa.ui.TecidoAdapter;
 
@@ -55,6 +56,13 @@ public class ListaTecidosActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityListaTecidosBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+
+        findViewById(R.id.ivLogoTop).setOnClickListener(v -> {
+            Intent intent = new Intent(this, HomeActivity.class); // swap to MainActivity.class if HomeActivity doesn't exist
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(intent);
+            finish();
+        });
 
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_tecidos);
 
@@ -164,29 +172,7 @@ public class ListaTecidosActivity extends AppCompatActivity {
     }
 
     private ChipGroup adicionarGrupo(@StringRes int rotuloRes, String[] opcoes) {
-        TextView rotulo = new TextView(this);
-        rotulo.setText(rotuloRes);
-        rotulo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        rotulo.setTypeface(rotulo.getTypeface(), Typeface.BOLD);
-        rotulo.setTextColor(ContextCompat.getColor(this, R.color.texto_primario));
-        LinearLayout.LayoutParams lpRotulo = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lpRotulo.topMargin = dp(12);
-        binding.llFiltros.addView(rotulo, lpRotulo);
-
-        ChipGroup grupo = new ChipGroup(this);
-        grupo.setSingleSelection(true);
-        grupo.setSelectionRequired(false);   // tocar outra vez no chip desmarca-o
-        grupo.setChipSpacingHorizontal(dp(8));
-        for (String opcao : opcoes) {
-            Chip chip = (Chip) getLayoutInflater()
-                    .inflate(R.layout.item_chip_filtro, grupo, false);
-            chip.setText(opcao);
-            grupo.addView(chip);
-        }
-        binding.llFiltros.addView(grupo, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return grupo;
+        return ChipsFiltro.adicionarGrupo(this, binding.llFiltros, rotuloRes, opcoes);
     }
 
     private ChipGroup[] grupos() {
@@ -194,12 +180,8 @@ public class ListaTecidosActivity extends AppCompatActivity {
                 cgTransparencia, cgAmarrotabilidade, cgDurabilidade};
     }
 
-    /** Texto do chip selecionado, ou null se nenhum. */
     private String selecionado(ChipGroup grupo) {
-        int id = grupo.getCheckedChipId();
-        if (id == View.NO_ID) return null;
-        Chip chip = grupo.findViewById(id);
-        return chip == null ? null : chip.getText().toString();
+        return ChipsFiltro.selecionado(grupo);
     }
 
     private void definirPainelVisivel(boolean visivel) {
@@ -218,11 +200,6 @@ public class ListaTecidosActivity extends AppCompatActivity {
             imm.hideSoftInputFromWindow(binding.getRoot().getWindowToken(), 0);
         }
         binding.searchBar.etPesquisa.clearFocus();
-    }
-
-    private int dp(float valor) {
-        return (int) TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, valor, getResources().getDisplayMetrics());
     }
 
     @Override

@@ -20,14 +20,14 @@ public final class DadosIniciais {
                 super.onCreate(db);
 
                 // =========================================
-                // 1. CATEGORIAS DE MOLDES
+                // 1. CATEGORIAS DE MOLDES (ordem do wireframe)
                 // =========================================
 
                 String[] categorias = {
-                        "Calças",
                         "Saias",
+                        "Calças",
+                        "T-Shirts",
                         "Blusas",
-                        "Vestidos",
                 };
 
                 for (String categoria : categorias) {
@@ -39,23 +39,25 @@ public final class DadosIniciais {
 
                 // =========================================
                 // 2. MOLDES
+                //    PDFs de exemplo em app/src/main/assets/moldes/
+                //    (substituir pelos ficheiros reais com o mesmo nome)
                 // =========================================
 
-                String[] moldes = {
+                //     categoria   nome                     dificuldade  tamanhos   ficheiro PDF
+                molde(db, "Calças",   "Calças Wide Leg",       ALTA,  "34 a 46", "calcas-wide-leg.pdf");
+                molde(db, "Calças",   "Calças Skinny",         MEDIA, "34 a 46", "calcas-skinny.pdf");
+                molde(db, "Calças",   "Calças Straight Leg",   BAIXA, "34 a 48", "calcas-straight-leg.pdf");
+                molde(db, "Calças",   "Calças Flared",         MEDIA, "34 a 46", "calcas-flared.pdf");
+                molde(db, "Calças",   "Calças Balão",          ALTA,  "36 a 46", "calcas-balao.pdf");
 
-                        molde("Calças", "Calças direitas", "Fácil"),
+                molde(db, "Saias",    "Saia Plissada",         MEDIA, "34 a 46", "saia-plissada.pdf");
+                molde(db, "Saias",    "Saia Lápis",            BAIXA, "34 a 48", "saia-lapis.pdf");
 
-                        molde("Saias", "Saia plissada", "Médio"),
+                molde(db, "T-Shirts", "T-Shirt Básica",        BAIXA, "XS a XL", "tshirt-basica.pdf");
+                molde(db, "T-Shirts", "T-Shirt Oversize",      BAIXA, "S a XL",  "tshirt-oversize.pdf");
 
-                        molde("Blusas", "Blusa com folhos", "Médio"),
-
-                        molde("Vestidos", "Vestido reto", "Fácil"),
-
-                        };
-
-                for (String sql : moldes) {
-                    db.execSQL(sql);
-                }
+                molde(db, "Blusas",   "Blusa com Folhos",      MEDIA, "34 a 44", "blusa-folhos.pdf");
+                molde(db, "Blusas",   "Blusa Cruzada",         ALTA,  "34 a 44", "blusa-cruzada.pdf");
 
                 // =========================================
                 // 3. TECIDOS + CARACTERÍSTICAS
@@ -78,20 +80,27 @@ public final class DadosIniciais {
     // MÉTODOS AUXILIARES
     // =============================================
 
-    private static String molde(
+    private static final String CREDITOS_EXEMPLO = "Este molde pertence ao site exemplo.com.";
+
+    private static void molde(
+            SupportSQLiteDatabase db,
             String categoria,
             String nome,
-            String dificuldade) {
+            String dificuldade,
+            String tamanhos,
+            String ficheiroPdf) {
 
-        return "INSERT INTO Molde (" +
-                "nomeMolde, idCategoria, creditos, " +
-                "pathImagem, pathDocumentoPDF, dificuldade, favorito" +
-                ") VALUES (" +
-                "'" + nome + "', " +
-                "(SELECT idCategoria FROM CategoriaMolde " +
-                "WHERE nomeCategoria = '" + categoria + "' LIMIT 1), " +
-                "NULL, NULL, NULL, " +
-                "'" + dificuldade + "', 0)";
+        db.execSQL(
+                "INSERT INTO Molde (" +
+                        "nomeMolde, idCategoria, creditos, pathImagem, " +
+                        "pathDocumentoPDF, dificuldade, tamanhos, favorito" +
+                        ") VALUES (" +
+                        "?, " +
+                        "(SELECT idCategoria FROM CategoriaMolde WHERE nomeCategoria = ? LIMIT 1), " +
+                        "?, NULL, ?, ?, ?, 0)",
+                new Object[]{nome, categoria, CREDITOS_EXEMPLO,
+                        "asset:moldes/" + ficheiroPdf, dificuldade, tamanhos}
+        );
     }
 
     /**

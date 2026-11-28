@@ -1,54 +1,56 @@
 package pt.ubi.di.pdm.modadebolsa.ui;
 
 import android.view.LayoutInflater;
-import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ImageView;
-import android.widget.TextView;
 
+import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
-import pt.ubi.di.pdm.modadebolsa.R;
 import pt.ubi.di.pdm.modadebolsa.data.Molde;
+import pt.ubi.di.pdm.modadebolsa.databinding.ItemMoldeBinding;
 
 public class MoldeAdapter extends RecyclerView.Adapter<MoldeAdapter.VH> {
 
     public interface OnMoldeClick { void onClick(Molde molde); }
 
+    /** Resultado atual da BD (já com o filtro de dificuldade aplicado). */
     private List<Molde> todos = new ArrayList<>();
+    /** O que se vê: "todos" filtrado pelo texto da barra de pesquisa. */
     private List<Molde> visiveis = new ArrayList<>();
+    private String consulta = "";
     private final OnMoldeClick listener;
+    private final int placeholder;
 
-    public MoldeAdapter(OnMoldeClick listener) { this.listener = listener; }
+    /** @param placeholder silhueta mostrada quando o molde não tem imagem */
+    public MoldeAdapter(OnMoldeClick listener, @DrawableRes int placeholder) {
+        this.listener = listener;
+        this.placeholder = placeholder;
+    }
 
     static class VH extends RecyclerView.ViewHolder {
-        final TextView tvNomeMolde;
-        final ImageView ivMolde;
+        final ItemMoldeBinding b;
 
-        VH(View v) {
-            super(v);
-            tvNomeMolde = v.findViewById(R.id.tvNomeMolde);
-            ivMolde = v.findViewById(R.id.ivMolde);
+        VH(ItemMoldeBinding b) {
+            super(b.getRoot());
+            this.b = b;
         }
     }
 
     @NonNull @Override
     public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View v = LayoutInflater.from(parent.getContext())
-                .inflate(R.layout.item_molde, parent, false);
-        return new VH(v);
+        return new VH(ItemMoldeBinding.inflate(
+                LayoutInflater.from(parent.getContext()), parent, false));
     }
 
     @Override
     public void onBindViewHolder(@NonNull VH holder, int position) {
         Molde m = visiveis.get(position);
-        holder.tvNomeMolde.setText(m.nomeMolde);
-        ImagemUtil.carregar(holder.ivMolde, m.pathImagem);
+        holder.b.tvNomeMolde.setText(m.nomeMolde);
+        ImagemUtil.carregar(holder.b.ivMolde, m.pathImagem, placeholder);
         holder.itemView.setOnClickListener(v -> listener.onClick(m));
     }
 
@@ -56,16 +58,20 @@ public class MoldeAdapter extends RecyclerView.Adapter<MoldeAdapter.VH> {
     public int getItemCount() { return visiveis.size(); }
 
     public void definirLista(List<Molde> lista) {
-        todos = new ArrayList<>(lista);
-        visiveis = new ArrayList<>(lista);
-        notifyDataSetChanged();
+        todos = lista == null ? new ArrayList<>() : new ArrayList<>(lista);
+        aplicarConsulta();
     }
 
+    /** Filtra por nome, ignorando maiúsculas e acentos. */
     public void filtrar(String texto) {
-        String q = texto == null ? "" : texto.trim().toLowerCase(Locale.getDefault());
+        consulta = TextoUtil.normalizar(texto);
+        aplicarConsulta();
+    }
+
+    private void aplicarConsulta() {
         visiveis = new ArrayList<>();
         for (Molde m : todos) {
-            if (q.isEmpty() || m.nomeMolde.toLowerCase(Locale.getDefault()).contains(q)) {
+            if (consulta.isEmpty() || TextoUtil.normalizar(m.nomeMolde).contains(consulta)) {
                 visiveis.add(m);
             }
         }

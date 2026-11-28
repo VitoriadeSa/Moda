@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="categorias_titulo">Categorias de Moldes</string>
+
+    <!-- Pré-visualização de PDF -->
+    <string name="pdf_ver">Ver PDF</string>
+    <string name="pdf_pagina_de">Página %1$d de %2$d</string>
+    <string name="pdf_preview_erro">Não foi possível mostrar o PDF (%1$s)</string>
+</resources>

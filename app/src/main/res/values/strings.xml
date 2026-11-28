@@ -14,4 +14,30 @@
     <string name="filtro_durabilidade">Durabilidade</string>
     <string name="filtro_pesquisar">Pesquisar</string>
     <string name="filtro_limpar">Limpar</string>
+
+    <!-- Moldes -->
+    <string name="moldes_de">Moldes de: %1$s</string>
+    <string name="moldes_vazio">Nenhum molde encontrado</string>
+    <string name="molde_dificuldade">Dificuldade</string>
+    <string name="molde_tamanhos">Tamanhos</string>
+    <string name="molde_creditos">Créditos</string>
+
+    <!-- PDF dos moldes -->
+    <string name="pdf_exportar">Exportar PDF</string>
+    <string name="pdf_a_exportar">A exportar…</string>
+    <string name="pdf_guardado">PDF guardado em Transferências/ModaDeBolsa</string>
+    <string name="pdf_ja_guardado">Este PDF já estava guardado em Transferências/ModaDeBolsa</string>
+    <string name="pdf_abrir">Abrir</string>
+    <string name="pdf_sem_pdf">Este molde não tem PDF disponível</string>
+    <string name="pdf_sem_leitor">Não existe nenhuma aplicação para abrir PDF</string>
+    <string name="pdf_erro">Não foi possível exportar o PDF (%1$s)</string>
+
+    <!-- Dashboard -->
+    <string name="home_bem_vindo">Bem-vindo!</string>
+    <string name="home_moldes_recentes">Moldes Recentes</string>
+    <string name="home_tecidos_recentes">Tecidos Recentes</string>
+    <string name="home_paletas_recentes">Paletas Recentes</string>
+    <string name="home_sem_moldes">Nenhum molde recente guardado</string>
+    <string name="home_sem_tecidos">Nenhum tecido recente guardado</string>
+    <string name="home_sem_paletas">Nenhuma paleta recente guardada</string>
 </resources>

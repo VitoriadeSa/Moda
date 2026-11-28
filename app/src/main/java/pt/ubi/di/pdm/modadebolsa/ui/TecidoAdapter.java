@@ -77,9 +77,6 @@ public class TecidoAdapter extends RecyclerView.Adapter<TecidoAdapter.VH> {
     }
 
     private static String normalizar(String s) {
-        if (s == null) return "";
-        return Normalizer.normalize(s.trim(), Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "")
-                .toLowerCase(Locale.ROOT);
+        return TextoUtil.normalizar(s);
     }
 }

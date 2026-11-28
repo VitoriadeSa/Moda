@@ -29,6 +29,18 @@ public class MoldeRepository {
         });
     }
 
+    // Obter moldes de uma categoria filtrados por dificuldade (null = sem filtro)
+    public void filtrar(int idCategoria, String dificuldade,
+                        OnListaMoldesCallback callback) {
+        executorService.execute(() -> {
+            List<Molde> lista = moldeDao.filtrar(idCategoria, dificuldade);
+
+            if (callback != null) {
+                callback.onResult(lista);
+            }
+        });
+    }
+
     // Obter molde por ID
     public void obterPorId(int idMolde, OnMoldeCallback callback) {
         executorService.execute(() -> {

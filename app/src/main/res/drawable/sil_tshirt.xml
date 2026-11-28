@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Silhueta de peça para cartões brancos (as ic_* são só contorno branco, para a barra de navegação) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="37dp"
+    android:height="30dp"
+    android:viewportWidth="37"
+    android:viewportHeight="30">
+    <path
+        android:fillColor="#D9C2F5"
+        android:pathData="M1.044,8.906L12.244,5V1H18.244H24.244V5L35.044,8.906L34.644,15.494L29.844,16.812V29H6.244V16.812L1.444,15.494L1.044,8.906Z"
+        android:strokeColor="#9B78C0"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.8" />
+</vector>

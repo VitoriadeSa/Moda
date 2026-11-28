@@ -9,17 +9,34 @@
     android:clickable="true"
     android:focusable="true"
     app:cardBackgroundColor="@android:color/white"
+    app:cardCornerRadius="16dp"
     app:cardElevation="0dp">
 
-    <TextView
-        android:id="@+id/tvNome"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="96dp"
-        android:gravity="center_vertical"
-        android:padding="16dp"
-        android:textColor="#1C1B1F"
-        android:textSize="16sp"
-        tools:text="Saias" />
+        android:orientation="vertical">
 
+        <ImageView
+            android:id="@+id/ivCategoria"
+            android:layout_width="match_parent"
+            android:layout_height="96dp"
+            android:contentDescription="@null"
+            android:padding="12dp"
+            android:scaleType="fitCenter" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#EEEEEE" />
+
+        <TextView
+            android:id="@+id/tvNome"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="8dp"
+            android:textColor="@color/texto_primario"
+            android:textSize="14sp"
+            tools:text="Saias" />
+    </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

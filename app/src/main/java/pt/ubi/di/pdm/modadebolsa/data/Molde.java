@@ -27,6 +27,8 @@ public class Molde {
     public String pathImagem;
     public String pathDocumentoPDF;
     public String dificuldade;
+    /** Gama de tamanhos do molde, ex: "34 a 46". */
+    public String tamanhos;
     public boolean favorito;
 
     public Molde(

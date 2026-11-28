@@ -18,6 +18,13 @@ public interface MoldeDao {
             "ORDER BY nomeMolde ASC")
     List<Molde> obterPorCategoria(int idCategoria);
 
+    // Listar os moldes de uma categoria, opcionalmente só de uma dificuldade (null = todas)
+    @Query("SELECT * FROM Molde " +
+            "WHERE idCategoria = :idCategoria " +
+            "AND (:dificuldade IS NULL OR dificuldade = :dificuldade) " +
+            "ORDER BY nomeMolde ASC")
+    List<Molde> filtrar(int idCategoria, String dificuldade);
+
     // Obter os detalhes de um molde
     @Query("SELECT * FROM Molde " +
             "WHERE idMolde = :idMolde LIMIT 1")

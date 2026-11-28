@@ -10,6 +10,7 @@ import pt.ubi.di.pdm.modadebolsa.data.repository.RepositoryProvider;
 import pt.ubi.di.pdm.modadebolsa.databinding.ActivityTecidoBinding;
 import pt.ubi.di.pdm.modadebolsa.databinding.ItemCaracteristicaBinding;
 import pt.ubi.di.pdm.modadebolsa.ui.ImagemUtil;
+import pt.ubi.di.pdm.modadebolsa.ui.RecentesStore;
 
 /** Página de detalhe de um tecido: imagem, nome e ficha de características. */
 public class TecidoActivity extends AppCompatActivity {
@@ -50,6 +51,7 @@ public class TecidoActivity extends AppCompatActivity {
         if (isFinishing() || isDestroyed()) return;
 
         binding.tvNomeTecido.setText(tecido.nome);
+        RecentesStore.registar(this, RecentesStore.TECIDOS, tecido.idTecido);
         ImagemUtil.carregar(binding.ivTecido, tecido.pathImagem, R.drawable.bg_placeholder_tecido);
 
         // Ordem igual à do wireframe

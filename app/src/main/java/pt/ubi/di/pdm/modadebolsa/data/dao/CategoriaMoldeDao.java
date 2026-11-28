@@ -16,7 +16,7 @@ public interface CategoriaMoldeDao {
     @Query("SELECT * FROM CategoriaMolde ORDER BY nomeCategoria ASC")
     List<CategoriaMolde> obterTodas();
 
-    @Query("SELECT * FROM CategoriaMolde ORDER BY nomeCategoria")
+    @Query("SELECT * FROM CategoriaMolde ORDER BY idCategoria")
     LiveData<List<CategoriaMolde>> getTodas();
 
     @Insert
