@@ -44,7 +44,9 @@ public class CategoriaAdapter extends RecyclerView.Adapter<CategoriaAdapter.VH> 
     public void onBindViewHolder(@NonNull VH holder, int position) {
         CategoriaMolde cat = lista.get(position);
         holder.b.tvNome.setText(cat.nomeCategoria);
-        holder.b.ivCategoria.setImageResource(Silhuetas.paraCategoria(cat.nomeCategoria));    }
+        holder.b.ivCategoria.setImageResource(Silhuetas.paraCategoria(cat.nomeCategoria));
+        holder.b.getRoot().setOnClickListener(v -> listener.onClick(cat));
+    }
 
     @Override
     public int getItemCount() {

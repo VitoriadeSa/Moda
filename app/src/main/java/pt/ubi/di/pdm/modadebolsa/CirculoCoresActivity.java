@@ -2,6 +2,7 @@ package pt.ubi.di.pdm.modadebolsa;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -9,7 +10,12 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.RecyclerView;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import pt.ubi.di.pdm.modadebolsa.data.Item;
 import pt.ubi.di.pdm.modadebolsa.databinding.ActivityCirculoCoresBinding;
+import pt.ubi.di.pdm.modadebolsa.ui.Dialogos;
 import pt.ubi.di.pdm.modadebolsa.ui.ListaAdapter;
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
@@ -23,7 +29,6 @@ public class CirculoCoresActivity extends AppCompatActivity {
     private ListaAdapter<Cor> adapterGuardadas;
     private TextView tvCoresGuardadas;
     private String hexAtual;
-
     private ActivityCirculoCoresBinding binding;
 
     @Override
@@ -44,8 +49,8 @@ public class CirculoCoresActivity extends AppCompatActivity {
         mostrarCor(roda.getColor()); // cor inicial
 
         // Cores guardadas (BD)
-        adapterGuardadas = new ListaAdapter<>(R.layout.layout_cor,
-                (v, cor) -> CorUtil.mostrar(v, cor.codigoHex)); // AJUSTA o nome do campo
+        adapterGuardadas = new ListaAdapter<>(R.layout.layout_cor, this::ligarCor);
+
         ((RecyclerView) findViewById(R.id.rvCoresGuardadas)).setAdapter(adapterGuardadas);
 
         findViewById(R.id.btnGuardarCor).setOnClickListener(v -> guardarCor());
@@ -89,6 +94,18 @@ public class CirculoCoresActivity extends AppCompatActivity {
         if (!isFinishing() && !isDestroyed()) {
             runOnUiThread(acao);
         }
+    }
+
+    // Mostra a cor. Toque longo: elimina.
+    private void ligarCor(View v, Cor cor) {
+        CorUtil.mostrar(v, cor.codigoHex);
+
+        v.setOnLongClickListener(x -> {
+            Dialogos.confirmar(this, "Eliminar cor",
+                    "Queres eliminar a cor \"" + cor.codigoHex + "\"?",
+                    () -> corRepository.eliminar(cor, r -> carregarCores()));
+            return true;
+        });
     }
 
     private void toast(String texto) {

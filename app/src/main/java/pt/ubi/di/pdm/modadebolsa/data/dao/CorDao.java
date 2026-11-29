@@ -2,6 +2,7 @@
 package pt.ubi.di.pdm.modadebolsa.data.dao;
 
 import androidx.room.Dao;
+import androidx.room.Delete;
 import androidx.room.Insert;
 import androidx.room.Query;
 import androidx.room.Update;
@@ -9,6 +10,7 @@ import androidx.room.Update;
 import java.util.List;
 
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
+import pt.ubi.di.pdm.modadebolsa.data.Item;
 
 @Dao
 public interface CorDao {
@@ -25,6 +27,9 @@ public interface CorDao {
     @Query("SELECT * FROM Cor WHERE idCor = :id LIMIT 1")
     Cor obterPorId(int id);
 
+    @Delete
+    int eliminar(Cor cor);
+
     @Query("SELECT * FROM Cor ORDER BY nome ASC")
     List<Cor> obterTodas();
 
@@ -38,6 +43,7 @@ public interface CorDao {
 
     @Query("SELECT * FROM Cor ORDER BY idCor DESC LIMIT :limite")
     List<Cor> obterRecentes(int limite);
+
 }
 /*
 É possível fazer isto

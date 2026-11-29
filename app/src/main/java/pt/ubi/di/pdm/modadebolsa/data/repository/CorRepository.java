@@ -6,6 +6,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
+import pt.ubi.di.pdm.modadebolsa.data.Item;
 import pt.ubi.di.pdm.modadebolsa.data.dao.CorDao;
 
 public class CorRepository {
@@ -57,6 +58,17 @@ public class CorRepository {
 
             if (callback != null) {
                 callback.onResult(lista);
+            }
+        });
+    }
+
+    // Eliminar cor
+    public void eliminar(Cor cor, CorRepository.OnUpdateCallback callback) {
+        executorService.execute(() -> {
+            int resultado = corDao.eliminar(cor);
+
+            if (callback != null) {
+                callback.onResult(resultado);
             }
         });
     }

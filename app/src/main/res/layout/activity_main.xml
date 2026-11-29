@@ -90,6 +90,7 @@
                 android:clipToPadding="false"
                 android:paddingHorizontal="18dp"
                 android:visibility="gone"
+                android:orientation="horizontal"
                 app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
             <!-- Tecidos recentes -->
@@ -110,6 +111,7 @@
                 android:clipToPadding="false"
                 android:paddingHorizontal="18dp"
                 android:visibility="gone"
+                android:orientation="horizontal"
                 app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
             <!-- Paletas recentes -->
