@@ -69,27 +69,14 @@
         app:layout_constraintEnd_toEndOf="parent" />
 
     <Button
-        android:id="@+id/btnAssociarCor"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="32dp"
-        android:layout_marginBottom="8dp"
-        android:text="Associar Cor a um Projeto"
-        app:layout_constraintTop_toBottomOf="@id/btnGuardarCor"
-        app:layout_constraintBottom_toTopOf="@id/tvCoresGuardadas"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent" />
-
-
-    <Button
         android:id="@+id/btnGuardarCor"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="32dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginBottom="28dp"
         android:text="Guardar Cor"
         app:layout_constraintTop_toBottomOf="@id/layoutCor"
-        app:layout_constraintBottom_toTopOf="@id/btnAssociarCor"
+        app:layout_constraintBottom_toTopOf="@id/tvCoresGuardadas"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 

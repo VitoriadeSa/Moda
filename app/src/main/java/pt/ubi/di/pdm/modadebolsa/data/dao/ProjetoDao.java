@@ -97,4 +97,21 @@ public interface ProjetoDao {
             "INNER JOIN CorProjeto cp ON c.idCor = cp.idCor " +
             "WHERE cp.idProjeto = :idProjeto")
     List<Cor> obterCores(int idProjeto);
+
+
+    // Projetos das equipas de um utilizador, com o nome da equipa
+    @Query("SELECT p.idProjeto AS idProjeto, p.nome AS nomeProjeto, e.nome AS nomeEquipa " +
+            "FROM Projeto p " +
+            "INNER JOIN Equipa e ON p.idEquipa = e.idEquipa " +
+            "INNER JOIN MembroEquipa m ON m.idEquipa = e.idEquipa " +
+            "WHERE m.idUtilizador = :idUtilizador " +
+            "ORDER BY e.nome ASC, p.nome ASC")
+    List<ProjetoComEquipa> obterProjetosDoUtilizador(int idUtilizador);
+
+    // Todos os projetos (usado quando ainda não há sessão, para testar)
+    @Query("SELECT p.idProjeto AS idProjeto, p.nome AS nomeProjeto, e.nome AS nomeEquipa " +
+            "FROM Projeto p " +
+            "INNER JOIN Equipa e ON p.idEquipa = e.idEquipa " +
+            "ORDER BY e.nome ASC, p.nome ASC")
+    List<ProjetoComEquipa> obterTodosComEquipa();
 }

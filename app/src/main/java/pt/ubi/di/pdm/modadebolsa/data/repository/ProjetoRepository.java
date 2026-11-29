@@ -195,6 +195,31 @@ public class ProjetoRepository {
     }
 
 
+    public interface OnListaProjetosComEquipaCallback {
+        void onResult(List<ProjetoComEquipa> lista);
+    }
+
+    public void obterProjetosDoUtilizador(int idUtilizador, OnListaProjetosComEquipaCallback callback) {
+        executorService.execute(() -> {
+            List<ProjetoComEquipa> lista = ProjetoDao.obterProjetosDoUtilizador(idUtilizador);
+
+            if (callback != null) {
+                callback.onResult(lista);
+            }
+        });
+    }
+
+    public void obterTodosComEquipa(OnListaProjetosComEquipaCallback callback) {
+        executorService.execute(() -> {
+            List<ProjetoComEquipa> lista = ProjetoDao.obterTodosComEquipa();
+
+            if (callback != null) {
+                callback.onResult(lista);
+            }
+        });
+    }
+
+
     // Callbacks
 
     public interface OnInsertCallback {

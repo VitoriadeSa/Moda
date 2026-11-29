@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import pt.ubi.di.pdm.modadebolsa.data.Item;
+import pt.ubi.di.pdm.modadebolsa.data.repository.ProjetoRepository;
 import pt.ubi.di.pdm.modadebolsa.databinding.ActivityCirculoCoresBinding;
 import pt.ubi.di.pdm.modadebolsa.ui.Dialogos;
 import pt.ubi.di.pdm.modadebolsa.ui.ListaAdapter;
@@ -22,12 +23,16 @@ import pt.ubi.di.pdm.modadebolsa.data.Cor;
 import pt.ubi.di.pdm.modadebolsa.data.repository.CorRepository;
 import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
 import pt.ubi.di.pdm.modadebolsa.ui.CorUtil;
+import pt.ubi.di.pdm.modadebolsa.ui.SeletorProjeto;
 
 public class CirculoCoresActivity extends AppCompatActivity {
 
     private CorRepository corRepository;
+    private ProjetoRepository projetoRepository;
     private ListaAdapter<Cor> adapterGuardadas;
     private TextView tvCoresGuardadas;
+
+    private Cor cor;
     private String hexAtual;
     private ActivityCirculoCoresBinding binding;
 
@@ -38,6 +43,8 @@ public class CirculoCoresActivity extends AppCompatActivity {
         setContentView(binding.getRoot());
 
         corRepository = new CorRepository(AppDatabase.getInstance(this).corDao());
+        projetoRepository = new ProjetoRepository(AppDatabase.getInstance(this).projetoDao());
+
         tvCoresGuardadas = findViewById(R.id.tvCoresGuardadas);
 
         binding.ivLogoTop.setOnClickListener(v -> NavegacaoInferior.irParaInicio(this));
@@ -106,6 +113,11 @@ public class CirculoCoresActivity extends AppCompatActivity {
                     () -> corRepository.eliminar(cor, r -> carregarCores()));
             return true;
         });
+
+        v.setOnClickListener(x ->
+                SeletorProjeto.mostrar(this, projetoRepository, projeto ->
+                        projetoRepository.adicionarCor(cor.idCor, projeto.idProjeto, id ->
+                                naUi(() -> toast(SeletorProjeto.mensagem(id, projeto, "Cor"))))));
     }
 
     private void toast(String texto) {

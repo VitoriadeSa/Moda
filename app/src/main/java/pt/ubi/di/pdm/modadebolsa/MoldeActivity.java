@@ -17,6 +17,7 @@ import pt.ubi.di.pdm.modadebolsa.databinding.ItemCaracteristicaBinding;
 import pt.ubi.di.pdm.modadebolsa.ui.ImagemUtil;
 import pt.ubi.di.pdm.modadebolsa.ui.PdfUtil;
 import pt.ubi.di.pdm.modadebolsa.ui.RecentesStore;
+import pt.ubi.di.pdm.modadebolsa.ui.SeletorProjeto;
 import pt.ubi.di.pdm.modadebolsa.ui.Silhuetas;
 
 /** Página de um molde: imagem, dificuldade, tamanhos, créditos e exportação do PDF. */
@@ -52,6 +53,15 @@ public class MoldeActivity extends AppCompatActivity {
             }
             repos.getCategoriaMoldeRepository().obterPorId(m.idCategoria,
                     categoria -> runOnUiThread(() -> mostrar(m, categoria)));
+        });
+
+        binding.btnAdicionarProjeto.setOnClickListener(v -> {
+            if (molde == null) return;
+            SeletorProjeto.mostrar(this, repos.getProjetoRepository(), projeto ->
+                    repos.getProjetoRepository().adicionarMolde(molde.idMolde, projeto.idProjeto, id ->
+                            runOnUiThread(() -> Snackbar.make(binding.getRoot(),
+                                    SeletorProjeto.mensagem(id, projeto, "Molde"),
+                                    Snackbar.LENGTH_LONG).show())));
         });
     }
 

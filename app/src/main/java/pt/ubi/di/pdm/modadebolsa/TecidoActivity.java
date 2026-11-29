@@ -4,6 +4,8 @@ import android.os.Bundle;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.google.android.material.snackbar.Snackbar;
+
 import pt.ubi.di.pdm.modadebolsa.data.CaracteristicasTecido;
 import pt.ubi.di.pdm.modadebolsa.data.Tecido;
 import pt.ubi.di.pdm.modadebolsa.data.repository.RepositoryProvider;
@@ -11,11 +13,13 @@ import pt.ubi.di.pdm.modadebolsa.databinding.ActivityTecidoBinding;
 import pt.ubi.di.pdm.modadebolsa.databinding.ItemCaracteristicaBinding;
 import pt.ubi.di.pdm.modadebolsa.ui.ImagemUtil;
 import pt.ubi.di.pdm.modadebolsa.ui.RecentesStore;
+import pt.ubi.di.pdm.modadebolsa.ui.SeletorProjeto;
 
 /** Página de detalhe de um tecido: imagem, nome e ficha de características. */
 public class TecidoActivity extends AppCompatActivity {
 
     public static final String EXTRA_ID_TECIDO = "idTecido";
+    private Tecido tecido;
 
     private ActivityTecidoBinding binding;
 
@@ -36,23 +40,33 @@ public class TecidoActivity extends AppCompatActivity {
         RepositoryProvider repos = new RepositoryProvider(this);
 
         // 1.º o tecido, 2.º a ficha de características a que ele aponta
-        repos.getTecidoRepository().obterPorId(idTecido, tecido -> {
-            if (tecido == null) {
+        repos.getTecidoRepository().obterPorId(idTecido, t -> {
+            if (t == null) {
                 runOnUiThread(this::finish);
                 return;
             }
             repos.getCaracteristicasTecidoRepository().obterPorId(
-                    tecido.idCaracteristicasTecido,
-                    caracteristicas -> runOnUiThread(() -> mostrar(tecido, caracteristicas)));
+                    t.idCaracteristicasTecido,
+                    caracteristicas -> runOnUiThread(() -> mostrar(t, caracteristicas)));
+        });
+
+        binding.btnAdicionarProjeto.setOnClickListener(v -> {
+            if (tecido == null) return;
+            SeletorProjeto.mostrar(this, repos.getProjetoRepository(), projeto ->
+                    repos.getProjetoRepository().adicionarTecido(tecido.idTecido, projeto.idProjeto, id ->
+                            runOnUiThread(() -> Snackbar.make(binding.getRoot(),
+                                    SeletorProjeto.mensagem(id, projeto, "Tecido"),
+                                    Snackbar.LENGTH_LONG).show())));
         });
     }
 
-    private void mostrar(Tecido tecido, CaracteristicasTecido c) {
+    private void mostrar(Tecido t, CaracteristicasTecido c) {
         if (isFinishing() || isDestroyed()) return;
+        tecido = t;
 
-        binding.tvNomeTecido.setText(tecido.nome);
-        RecentesStore.registar(this, RecentesStore.TECIDOS, tecido.idTecido);
-        ImagemUtil.carregar(binding.ivTecido, tecido.pathImagem, R.drawable.bg_placeholder_tecido);
+        binding.tvNomeTecido.setText(t.nome);
+        RecentesStore.registar(this, RecentesStore.TECIDOS, t.idTecido);
+        ImagemUtil.carregar(binding.ivTecido, t.pathImagem, R.drawable.bg_placeholder_tecido);
 
         // Ordem igual à do wireframe
         linha(binding.rowComposicao, R.string.filtro_composicao, c == null ? null : c.composicao);
