@@ -168,7 +168,7 @@
             android:layout_gravity="end"
             android:paddingTop="10dp"
             android:paddingBottom="8dp"
-            android:text="Esqueceu a senha?"
+            android:text="Esqueceste a palavra-passe?"
             android:textSize="13sp"
             android:textStyle="bold"
             android:textColor="#FFFFFF" />

@@ -15,7 +15,7 @@ import androidx.core.content.ContextCompat;
 
 import java.util.Calendar;
 
-import pt.ubi.di.pdm.modadebolsa.MainActivity;
+import pt.ubi.di.pdm.modadebolsa.ProjetoActivity;
 import pt.ubi.di.pdm.modadebolsa.R;
 import pt.ubi.di.pdm.modadebolsa.data.Projeto;
 
@@ -54,7 +54,7 @@ public class NotificacaoHelper {
 
         criarCanal(context);
 
-        Intent intent = new Intent(context, MainActivity.class);
+        Intent intent = new Intent(context, ProjetoActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         PendingIntent pendingIntent = PendingIntent.getActivity(
                 context,

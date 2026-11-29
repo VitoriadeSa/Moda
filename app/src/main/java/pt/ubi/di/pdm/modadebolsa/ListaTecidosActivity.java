@@ -58,7 +58,7 @@ public class ListaTecidosActivity extends AppCompatActivity {
         setContentView(binding.getRoot());
 
         findViewById(R.id.ivLogoTop).setOnClickListener(v -> {
-            Intent intent = new Intent(this, HomeActivity.class); // swap to MainActivity.class if HomeActivity doesn't exist
+            Intent intent = new Intent(this, MainActivity.class); // swap to MainActivity.class if HomeActivity doesn't exist
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             startActivity(intent);
             finish();

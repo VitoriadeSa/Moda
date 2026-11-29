@@ -1,7 +1,9 @@
+
 package pt.ubi.di.pdm.modadebolsa.data.repository;
 
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
 import pt.ubi.di.pdm.modadebolsa.data.dao.CorDao;
@@ -13,8 +15,7 @@ public class CorRepository {
 
     public CorRepository(CorDao dao) {
         this.corDao = dao;
-        this.executorService = DatabaseExecutor.getExecutor();
-    }
+        this.executorService = DatabaseExecutor.getExecutor();    }
 
     // Inserir cor
     public void inserir(Cor cor, OnInsertCallback callback) {
@@ -27,13 +28,13 @@ public class CorRepository {
         });
     }
 
-    // Atualizar cor
-    public void atualizar(Cor cor, OnUpdateCallback callback) {
+    // Obter cor pelo código hex
+    public void obterPorHex(String codigoHex, OnCorCallback callback) {
         executorService.execute(() -> {
-            int resultado = corDao.atualizar(cor);
+            Cor cor = corDao.obterPorHex(codigoHex);
 
             if (callback != null) {
-                callback.onResult(resultado);
+                callback.onResult(cor);
             }
         });
     }
@@ -79,6 +80,16 @@ public class CorRepository {
 
             if (callback != null) {
                 callback.onResult(resultado);
+            }
+        });
+    }
+
+    public void obterRecentes(int limite, OnListaCoresCallback callback) {
+        executorService.execute(() -> {
+            List<Cor> lista = corDao.obterRecentes(limite);
+
+            if (callback != null) {
+                callback.onResult(lista);
             }
         });
     }

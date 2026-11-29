@@ -1,3 +1,4 @@
+
 package pt.ubi.di.pdm.modadebolsa.data.dao;
 
 import androidx.room.Dao;
@@ -18,6 +19,9 @@ public interface CorDao {
     @Update
     int atualizar(Cor cor);
 
+    @Query("SELECT * FROM Cor WHERE codigoHex = :codigoHex LIMIT 1")
+    Cor obterPorHex(String codigoHex);
+
     @Query("SELECT * FROM Cor WHERE idCor = :id LIMIT 1")
     Cor obterPorId(int id);
 
@@ -32,4 +36,10 @@ public interface CorDao {
             "WHERE idCor = :idCor")
     int atualizarFavorito(int idCor, boolean favorito);
 
+    @Query("SELECT * FROM Cor ORDER BY idCor DESC LIMIT :limite")
+    List<Cor> obterRecentes(int limite);
 }
+/*
+É possível fazer isto
+List<Cor> resultados = corDao.filtrar("Inverno", null);
+ */

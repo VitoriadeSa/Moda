@@ -49,13 +49,10 @@ public class ListaMoldesActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityListaMoldesBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        android.util.Log.d("NAV", "ListaMoldes aberta, idCategoria="
+                + getIntent().getIntExtra(EXTRA_ID_CATEGORIA, -1));
 
-        findViewById(R.id.ivLogoTop).setOnClickListener(v -> {
-            Intent intent = new Intent(this, HomeActivity.class); // swap to MainActivity.class if HomeActivity doesn't exist
-            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(intent);
-            finish();
-        });
+        binding.ivLogoTop.setOnClickListener(v -> NavegacaoInferior.irParaInicio(this));
 
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_moldes);
 

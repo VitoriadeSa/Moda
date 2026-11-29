@@ -46,6 +46,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
         supabaseAuth = new SupabaseAuth(this);
 
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_colaboracao);
+        binding.ivLogoTop.setOnClickListener(v -> NavegacaoInferior.irParaInicio(this));
 
         equipaRepository = new RepositoryProvider(this).getEquipaRepository();
 

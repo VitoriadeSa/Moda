@@ -7,10 +7,10 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.databinding.ActivityCategoriasBinding;
+import pt.ubi.di.pdm.modadebolsa.notifications.LembreteScheduler;
 import pt.ubi.di.pdm.modadebolsa.ui.CategoriaAdapter;
 import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
 
-/** Categorias de moldes: a página do separador "Moldes" (wireframe CategoriasMoldes). */
 public class CategoriasActivity extends AppCompatActivity {
 
     private ActivityCategoriasBinding binding;
@@ -18,20 +18,17 @@ public class CategoriasActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
         binding = ActivityCategoriasBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
-
-        binding.ivLogoTop.setOnClickListener(v -> {
-            Intent intent = new Intent(this, HomeActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(intent);
-            finish();
-        });
+        LembreteScheduler.agendar(this);
 
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_moldes);
 
         CategoriaAdapter adapter = new CategoriaAdapter(categoria -> {
             Intent i = new Intent(this, ListaMoldesActivity.class);
+            android.widget.Toast.makeText(this, "Clique: " + categoria.nomeCategoria,
+                    android.widget.Toast.LENGTH_SHORT).show();
             i.putExtra(ListaMoldesActivity.EXTRA_ID_CATEGORIA, categoria.idCategoria);
             i.putExtra(ListaMoldesActivity.EXTRA_NOME_CATEGORIA, categoria.nomeCategoria);
             startActivity(i);
@@ -43,6 +40,9 @@ public class CategoriasActivity extends AppCompatActivity {
                 .categoriaMoldeDao()
                 .getTodas()
                 .observe(this, adapter::atualizar);
+
+        binding.ivLogoTop.setOnClickListener(v -> NavegacaoInferior.irParaInicio(this));
+
     }
 
     @Override

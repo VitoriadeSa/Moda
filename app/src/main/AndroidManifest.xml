@@ -26,6 +26,11 @@
         </activity>
 
         <activity
+            android:name=".CategoriasActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ListaMoldesActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />

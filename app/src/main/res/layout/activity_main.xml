@@ -6,6 +6,7 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_gradient">
 
+    <!-- Top bar igual à do Círculo de Cores -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/topBar"
         android:layout_width="0dp"
@@ -21,7 +22,10 @@
             android:layout_height="50dp"
             android:layout_marginStart="16dp"
             app:srcCompat="@drawable/ic_moda"
-            android:contentDescription="Logo Moda de Bolso"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:contentDescription="Logo Principal"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" />
@@ -31,9 +35,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
-            android:text="Moda de Bolso"
+            android:text="@string/app_name"
             android:textColor="#FFFFFF"
-            android:textSize="20sp"
+            android:textSize="18sp"
             android:textStyle="bold"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintBottom_toBottomOf="parent"
@@ -41,11 +45,11 @@
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
+
     <ScrollView
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:clipToPadding="false"
-        android:paddingBottom="24dp"
         app:layout_constraintTop_toBottomOf="@id/topBar"
         app:layout_constraintBottom_toTopOf="@id/bottomNav"
         app:layout_constraintStart_toStartOf="parent"
@@ -55,82 +59,83 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="24dp">
+            android:paddingTop="24dp"
+            android:paddingBottom="24dp">
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Bem-vindo!"
+                android:layout_marginHorizontal="24dp"
+                android:layout_marginBottom="24dp"
+                android:text="@string/home_bem_vindo"
+                android:textColor="@color/roxo_escuro"
                 android:textSize="22sp"
-                android:textStyle="bold"
-                android:textColor="#4A3B5C"
-                android:layout_marginBottom="24dp"/>
+                android:textStyle="bold" />
+
+            <!-- Moldes recentes -->
+            <TextView
+                style="@style/TituloSecao"
+                android:text="@string/home_moldes_recentes" />
 
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Moldes Recentes"
-                android:textSize="16sp"
-                android:textStyle="bold"
-                android:textColor="#4A3B5C"
-                android:layout_marginBottom="6dp"/>
+                android:id="@+id/tvMoldesVazio"
+                style="@style/TextoVazio"
+                android:text="@string/home_sem_moldes" />
 
-            <TextView
-                android:id="@+id/tvMoldeRecente"
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvMoldesRecentes"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Nenhum molde recente guardado"
-                android:textSize="14sp"
-                android:textColor="#333333"
-                android:layout_marginBottom="20dp"/>
+                android:layout_marginBottom="20dp"
+                android:clipToPadding="false"
+                android:paddingHorizontal="18dp"
+                android:visibility="gone"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+
+            <!-- Tecidos recentes -->
+            <TextView
+                style="@style/TituloSecao"
+                android:text="@string/home_tecidos_recentes" />
 
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Tecidos Recentes"
-                android:textSize="16sp"
-                android:textStyle="bold"
-                android:textColor="#4A3B5C"
-                android:layout_marginBottom="6dp"/>
+                android:id="@+id/tvTecidosVazio"
+                style="@style/TextoVazio"
+                android:text="@string/home_sem_tecidos" />
 
-            <TextView
-                android:id="@+id/tvTecidoRecente"
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvTecidosRecentes"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Nenhum tecido recente guardado"
-                android:textSize="14sp"
-                android:textColor="#333333"
-                android:layout_marginBottom="20dp"/>
+                android:layout_marginBottom="20dp"
+                android:clipToPadding="false"
+                android:paddingHorizontal="18dp"
+                android:visibility="gone"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
+            <!-- Paletas recentes -->
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Paletas Recentes"
-                android:textSize="16sp"
-                android:textStyle="bold"
-                android:textColor="#4A3B5C"
-                android:layout_marginBottom="6dp"/>
+                style="@style/TituloSecao"
+                android:text="@string/home_paletas_recentes" />
 
             <TextView
                 android:id="@+id/tvPaletaRecente"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Nenhuma paleta recente guardada"
-                android:textSize="14sp"
-                android:textColor="#333333"/>
-
+                android:layout_marginHorizontal="24dp"
+                android:lineSpacingExtra="6dp"
+                android:text="@string/home_sem_paletas"
+                android:textColor="@color/texto_primario"
+                android:textSize="14sp" />
         </LinearLayout>
     </ScrollView>
 
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/bottomNav"
         android:layout_width="0dp"
-        android:layout_height="90dp"
+        android:layout_height="64dp"
         android:background="#9B78C0"
         app:labelVisibilityMode="unlabeled"
-        app:itemIconTint="@android:color/white"
-        app:itemTextColor="@android:color/white"
-        app:itemIconSize="30dp"
+        app:itemIconTint="@color/nav_icon_color"
         app:itemActiveIndicatorStyle="@null"
         app:menu="@menu/bottom_nav_menu"
         app:layout_constraintBottom_toBottomOf="parent"

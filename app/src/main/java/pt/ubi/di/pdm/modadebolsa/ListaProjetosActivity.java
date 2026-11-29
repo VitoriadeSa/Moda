@@ -56,6 +56,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
         }
 
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_colaboracao);
+        binding.ivLogoTop.setOnClickListener(v -> NavegacaoInferior.irParaInicio(this));
 
         projetoRepository = new RepositoryProvider(this).getProjetoRepository();
 
@@ -147,7 +148,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
 
     private void criarProjeto(String nome) {
         projetoRepository.inserir(new Projeto(idEquipa, nome), id -> {
-                carregarProjetos();
+            carregarProjetos();
         });
     }
 

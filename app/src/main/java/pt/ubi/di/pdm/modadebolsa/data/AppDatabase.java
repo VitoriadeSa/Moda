@@ -27,7 +27,7 @@ import pt.ubi.di.pdm.modadebolsa.data.dao.*;
                 CorProjeto.class,
                 MembroEquipa.class
         },
-        version = 3,
+        version = 4,
         exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
