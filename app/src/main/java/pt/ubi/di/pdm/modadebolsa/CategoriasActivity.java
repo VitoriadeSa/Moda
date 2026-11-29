@@ -27,8 +27,6 @@ public class CategoriasActivity extends AppCompatActivity {
 
         CategoriaAdapter adapter = new CategoriaAdapter(categoria -> {
             Intent i = new Intent(this, ListaMoldesActivity.class);
-            android.widget.Toast.makeText(this, "Clique: " + categoria.nomeCategoria,
-                    android.widget.Toast.LENGTH_SHORT).show();
             i.putExtra(ListaMoldesActivity.EXTRA_ID_CATEGORIA, categoria.idCategoria);
             i.putExtra(ListaMoldesActivity.EXTRA_NOME_CATEGORIA, categoria.nomeCategoria);
             startActivity(i);
