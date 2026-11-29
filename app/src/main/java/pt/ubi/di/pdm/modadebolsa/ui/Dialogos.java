@@ -39,12 +39,19 @@ public final class Dialogos {
                 .show();
     }
 
+    // Versão curta: o botão diz "Eliminar"
     public static void confirmar(Context context, String titulo, String mensagem,
                                  Runnable aoConfirmar) {
+        confirmar(context, titulo, mensagem, "Eliminar", aoConfirmar);
+    }
+
+    // Versão com o texto do botão à escolha (por exemplo, "Remover")
+    public static void confirmar(Context context, String titulo, String mensagem,
+                                 String textoBotao, Runnable aoConfirmar) {
         new AlertDialog.Builder(context)
                 .setTitle(titulo)
                 .setMessage(mensagem)
-                .setPositiveButton("Eliminar", (dialog, which) -> aoConfirmar.run())
+                .setPositiveButton(textoBotao, (dialog, which) -> aoConfirmar.run())
                 .setNegativeButton("Cancelar", null)
                 .show();
     }

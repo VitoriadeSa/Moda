@@ -3,8 +3,6 @@ package pt.ubi.di.pdm.modadebolsa;
 import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -22,30 +20,32 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-import pt.ubi.di.pdm.modadebolsa.databinding.ActivityProjetoBinding;
-import pt.ubi.di.pdm.modadebolsa.ui.CorUtil;
-import pt.ubi.di.pdm.modadebolsa.ui.ListaAdapter;
-import pt.ubi.di.pdm.modadebolsa.ui.MoldeAdapter;
-import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
-import pt.ubi.di.pdm.modadebolsa.ui.Silhuetas;
-import pt.ubi.di.pdm.modadebolsa.ui.TecidoAdapter;
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
 import pt.ubi.di.pdm.modadebolsa.data.Item;
+import pt.ubi.di.pdm.modadebolsa.data.Molde;
 import pt.ubi.di.pdm.modadebolsa.data.Projeto;
+import pt.ubi.di.pdm.modadebolsa.data.Tecido;
 import pt.ubi.di.pdm.modadebolsa.data.Utilizador;
 import pt.ubi.di.pdm.modadebolsa.data.repository.EquipaRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.ItemRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.ProjetoRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.UtilizadorRepository;
+import pt.ubi.di.pdm.modadebolsa.databinding.ActivityProjetoBinding;
 import pt.ubi.di.pdm.modadebolsa.notifications.LembreteScheduler;
 import pt.ubi.di.pdm.modadebolsa.notifications.NotificacaoHelper;
 import pt.ubi.di.pdm.modadebolsa.notifications.PermissaoNotificacoes;
+import pt.ubi.di.pdm.modadebolsa.ui.CorUtil;
 import pt.ubi.di.pdm.modadebolsa.ui.Dialogos;
+import pt.ubi.di.pdm.modadebolsa.ui.ItemProjetoAdapter;
+import pt.ubi.di.pdm.modadebolsa.ui.ListaAdapter;
+import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
+import pt.ubi.di.pdm.modadebolsa.ui.Silhuetas;
 
 public class ProjetoActivity extends AppCompatActivity {
 
     public static final String EXTRA_ID_PROJETO = "idProjeto";
+    private String nomeCategoria;
 
     // Forma de abrir este ecrã: startActivity(ProjetoActivity.novaIntent(this, idProjeto))
     public static Intent novaIntent(Context context, int idProjeto) {
@@ -67,24 +67,17 @@ public class ProjetoActivity extends AppCompatActivity {
     private UtilizadorRepository utilizadorRepository;
     private PermissaoNotificacoes permissaoNotificacoes;
 
-    public static final String EXTRA_ID_CATEGORIA = "idCategoria";
-    public static final String EXTRA_NOME_CATEGORIA = "nomeCategoria";
-    private int idCategoria;
-    private TextView tvTitulo, tvDataEntrega, tvContagemDias;
-    private TextView tvSemMoldes, tvSemTecidos, tvSemCores;
-
     // Adapters (os três simples usam o ListaAdapter genérico)
     private final ListaAdapter<Item> adapterPorFazer =
             new ListaAdapter<>(R.layout.item_tarefa, this::ligarTarefa);
     private final ListaAdapter<Item> adapterFeito =
             new ListaAdapter<>(R.layout.item_tarefa, this::ligarTarefa);
     private final ListaAdapter<Utilizador> adapterMembros =
-            new ListaAdapter<>(R.layout.item_membro, (v, u) ->
-                    ((TextView) v.findViewById(R.id.tvEmailMembro)).setText(u.email));
+            new ListaAdapter<>(R.layout.item_membro, this::ligarMembro);
     private final ListaAdapter<Cor> adapterCores =
             new ListaAdapter<>(R.layout.layout_cor, this::ligarCor);
-    private MoldeAdapter moldeAdapter;
-    private TecidoAdapter tecidoAdapter;
+    private ItemProjetoAdapter moldeAdapter;
+    private ItemProjetoAdapter tecidoAdapter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -110,44 +103,56 @@ public class ProjetoActivity extends AppCompatActivity {
         // Tem de ser criada no onCreate (usa registerForActivityResult)
         permissaoNotificacoes = new PermissaoNotificacoes(this);
 
-        tvTitulo = findViewById(R.id.tvTitulo);
-        tvDataEntrega = findViewById(R.id.tvDataEntrega);
-        tvContagemDias = findViewById(R.id.tvContagemDias);
-        tvSemMoldes = findViewById(R.id.tvSemMoldes);
-        tvSemTecidos = findViewById(R.id.tvSemTecidos);
-        tvSemCores = findViewById(R.id.tvSemCores);
-
-        idCategoria = getIntent().getIntExtra(EXTRA_ID_CATEGORIA, -1);
-        String nomeCategoria = getIntent().getStringExtra(EXTRA_NOME_CATEGORIA);
-        binding.tvTitulo.setText(getString(R.string.moldes_de,
-                nomeCategoria != null ? nomeCategoria : ""));
-
-        moldeAdapter = new MoldeAdapter(molde -> {
-            Intent i = new Intent(this, MoldeActivity.class);
-            i.putExtra(MoldeActivity.EXTRA_ID_MOLDE, molde.idMolde);
-            startActivity(i);
-            overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left);
-        }, Silhuetas.paraCategoria(nomeCategoria));
-        binding.rvMoldes.setAdapter(moldeAdapter);
-
-        tecidoAdapter = new TecidoAdapter(tecido -> {
-            Intent intent = new Intent(this, TecidoActivity.class);
-            intent.putExtra("idTecido", tecido.idTecido);           // mesma chave que a TecidoActivity lê
+        // Moldes: toque abre o detalhe, toque longo remove do projeto
+        moldeAdapter = new ItemProjetoAdapter(false, item -> {
+            Intent intent = new Intent(this, MoldeActivity.class);
+            intent.putExtra(MoldeActivity.EXTRA_ID_MOLDE, item.id);
             startActivity(intent);
         });
+        moldeAdapter.setOnItemLongClick(item -> confirmarRemocao("molde", item.nome, () ->
+                projetoRepository.removerMolde(item.id, idProjeto, r -> carregar())));
+        binding.rvMoldes.setAdapter(moldeAdapter);
 
-        configurarLista(R.id.rvPorFazer, adapterPorFazer);
-        configurarLista(R.id.rvFeito, adapterFeito);
-        configurarLista(R.id.rvMembros, adapterMembros);
-        configurarLista(R.id.rvCores, adapterCores);
-        configurarLista(R.id.rvMoldes, moldeAdapter);
-        configurarLista(R.id.rvTecidos, tecidoAdapter);
+        // Tecidos: toque abre o detalhe, toque longo remove do projeto
+        tecidoAdapter = new ItemProjetoAdapter(true, item -> {
+            Intent intent = new Intent(this, TecidoActivity.class);
+            intent.putExtra(TecidoActivity.EXTRA_ID_TECIDO, item.id);
+            startActivity(intent);
+        });
+        tecidoAdapter.setOnItemLongClick(item -> confirmarRemocao("tecido", item.nome, () ->
+                projetoRepository.removerTecido(item.id, idProjeto, r -> carregar())));
+        binding.rvTecidos.setAdapter(tecidoAdapter);
 
-        findViewById(R.id.cardDataEntrega).setOnClickListener(v -> escolherData());
-        findViewById(R.id.btnAdicionarPorFazer).setOnClickListener(v -> adicionarItem(false));
-        findViewById(R.id.btnAdicionarFeito).setOnClickListener(v -> adicionarItem(true));
-        findViewById(R.id.btnAdicionarMembro).setOnClickListener(v -> adicionarMembro());
+        // Listas simples
+        binding.rvPorFazer.setAdapter(adapterPorFazer);
+        binding.rvFeito.setAdapter(adapterFeito);
+        binding.rvMembros.setAdapter(adapterMembros);
+        binding.rvCores.setAdapter(adapterCores);
 
+        // Cliques
+        binding.cardDataEntrega.setOnClickListener(v -> escolherData());
+        binding.btnAdicionarPorFazer.setOnClickListener(v -> adicionarItem(false));
+        binding.btnAdicionarFeito.setOnClickListener(v -> adicionarItem(true));
+        binding.btnAdicionarMembro.setOnClickListener(v -> adicionarMembro());
+
+        // TESTAR NOTIFICAÇÕES
+        binding.btnTestarNotificacao.setOnClickListener(v -> testarNotificacao());
+    }
+
+
+    private void testarNotificacao() {
+        if (projeto == null) {
+            Toast.makeText(this, "Nenhum projeto selecionado",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        int dias = NotificacaoHelper.diasRestantes(projeto.dataEntrega);
+
+        NotificacaoHelper.mostrar(this, projeto, dias);
+
+        Toast.makeText(this, "Notificação enviada!",
+                Toast.LENGTH_SHORT).show();
     }
 
     // Recarrega sempre que o ecrã volta a ficar visível
@@ -172,18 +177,41 @@ public class ProjetoActivity extends AppCompatActivity {
             carregarMembros();
 
             projetoRepository.obterMoldes(idProjeto, l -> naUi(() -> {
-                moldeAdapter.definirLista(l);
-                alternarVazio(l, tvSemMoldes,
-                        findViewById(R.id.tvSetaEsqMoldes), findViewById(R.id.tvSetaDirMoldes));
+                List<ItemProjetoAdapter.Item> itens = new ArrayList<>();
+
+                if (l != null) {
+                    for (Molde molde : l) {
+                        itens.add(new ItemProjetoAdapter.Item(
+                                molde.idMolde,
+                                molde.nomeMolde,
+                                molde.pathImagem,
+                                Silhuetas.paraCategoria(nomeCategoria)
+                        ));
+                    }
+                }
+
+                moldeAdapter.definir(itens);
             }));
+
             projetoRepository.obterTecidos(idProjeto, l -> naUi(() -> {
-                tecidoAdapter.definirLista(l);
-                alternarVazio(l, tvSemTecidos,
-                        findViewById(R.id.tvSetaEsqTecidos), findViewById(R.id.tvSetaDirTecidos));
+                List<ItemProjetoAdapter.Item> itens = new ArrayList<>();
+
+                if (l != null) {
+                    for (Tecido tecido : l) {
+                        itens.add(new ItemProjetoAdapter.Item(
+                                tecido.idTecido,
+                                tecido.nome,
+                                tecido.pathImagem,
+                                R.drawable.bg_placeholder_tecido
+                        ));
+                    }
+                }
+
+                tecidoAdapter.definir(itens);
             }));
+
             projetoRepository.obterCores(idProjeto, l -> naUi(() -> {
                 adapterCores.setLista(l);
-                alternarVazio(l, tvSemCores);
             }));
         });
     }
@@ -211,18 +239,18 @@ public class ProjetoActivity extends AppCompatActivity {
     // ---------- Cabeçalho: título, data e contagem de dias ----------
 
     private void mostrarCabecalho() {
-        tvTitulo.setText(projeto.nome);
+        binding.tvTitulo.setText(projeto.nome);
         mostrarData();
     }
 
     private void mostrarData() {
         if (projeto.dataEntrega <= 0) {
-            tvDataEntrega.setText("Definir");
-            tvContagemDias.setText("Define uma data de entrega para receberes lembretes.");
+            binding.tvDataEntrega.setText("Definir");
+            binding.tvContagemDias.setText("Define uma data de entrega para receberes lembretes.");
             return;
         }
 
-        tvDataEntrega.setText(new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+        binding.tvDataEntrega.setText(new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
                 .format(new Date(projeto.dataEntrega)));
 
         int dias = NotificacaoHelper.diasRestantes(projeto.dataEntrega);
@@ -236,7 +264,7 @@ public class ProjetoActivity extends AppCompatActivity {
         } else {
             texto = "A data de entrega já passou.";
         }
-        tvContagemDias.setText(texto);
+        binding.tvContagemDias.setText(texto);
     }
 
     private void escolherData() {
@@ -297,7 +325,7 @@ public class ProjetoActivity extends AppCompatActivity {
         if (projeto == null) {
             return;
         }
-        /*
+        /* // TODO: Envio de convite, com Supabase, para ser membro
         Intent envio = new Intent(Intent.ACTION_SEND);
         envio.setType("text/plain");
         envio.putExtra(Intent.EXTRA_TEXT, "Junta-te à equipa \"" + nome + "\" na Moda de Bolsa: " + link);
@@ -320,26 +348,38 @@ public class ProjetoActivity extends AppCompatActivity {
 
     }
 
+    private void ligarMembro(View v, Utilizador u) {
+        ((TextView) v.findViewById(R.id.tvEmailMembro)).setText(u.email);
+
+        v.setOnLongClickListener(x -> {
+            if (projeto == null) return true;
+            Dialogos.confirmar(this, "Remover membro",
+                    "Remover " + u.email + " da equipa? Perde o acesso a todos os projetos da equipa.",
+                    "Remover",
+                    () -> {
+                        equipaRepository.removerMembro(
+                                u.idUtilizador, projeto.idEquipa, r -> carregarMembros());
+                    });
+            return true;
+        });
+    }
+
     // ---------- Cores ----------
 
     private void ligarCor(View v, Cor cor) {
         CorUtil.mostrar(v, cor.codigoHex);
-    }
 
+        v.setOnLongClickListener(x -> {
+            confirmarRemocao("cor", cor.codigoHex, () ->
+                    projetoRepository.removerCor(cor.idCor, idProjeto, r -> carregar()));
+            return true;
+        });
+    }
 
     // ---------- Auxiliares ----------
 
     private void configurarLista(int id, RecyclerView.Adapter<?> adapter) {
         ((RecyclerView) findViewById(id)).setAdapter(adapter);
-    }
-
-    // Mostra a mensagem de lista vazia e esconde as setas (ou o contrário)
-    private void alternarVazio(List<?> lista, View vazio, View... setas) {
-        boolean vazia = lista == null || lista.isEmpty();
-        vazio.setVisibility(vazia ? View.VISIBLE : View.GONE);
-        for (View seta : setas) {
-            seta.setVisibility(vazia ? View.GONE : View.VISIBLE);
-        }
     }
 
     // Os callbacks dos repositories correm em thread de fundo
@@ -348,6 +388,14 @@ public class ProjetoActivity extends AppCompatActivity {
             runOnUiThread(acao);
         }
     }
+
+    // Pede confirmação antes de tirar algo do projeto (só apaga a ligação, não o item em si)
+    private void confirmarRemocao(String tipo, String nome, Runnable acao) {
+        Dialogos.confirmar(this, "Remover " + tipo,
+                "Queres remover \"" + nome + "\" deste projeto?", "Remover", acao);
+    }
+
+
 
     private void toast(String texto) {
         Toast.makeText(this, texto, Toast.LENGTH_SHORT).show();

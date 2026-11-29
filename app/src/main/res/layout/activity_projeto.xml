@@ -116,6 +116,18 @@
                         android:textColor="#1C1B1F"
                         android:textSize="14sp"
                         tools:text="Faltam x dias até à entrega. Mãos à obra!" />
+
+                    <Button
+                        android:id="@+id/btnTestarNotificacao"
+                        android:layout_width="180dp"
+                        android:layout_height="wrap_content"
+                        android:text="Notifica-me agora"
+                        android:layout_marginTop="12dp"
+                        android:layout_gravity="right"
+                        android:backgroundTint="@color/roxo_principal"
+                        />
+
+
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -353,26 +365,8 @@
                             android:layout_height="wrap_content"
                             android:clipToPadding="false"
                             android:orientation="horizontal"
+                            app:spanCount="2"
                             app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
-
-                        <!-- Setas só indicativas (não bloqueiam o toque) -->
-                        <TextView
-                            android:id="@+id/tvSetaEsqMoldes"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_gravity="start|center_vertical"
-                            android:text="‹"
-                            android:textColor="#1C1B1F"
-                            android:textSize="24sp" />
-
-                        <TextView
-                            android:id="@+id/tvSetaDirMoldes"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_gravity="end|center_vertical"
-                            android:text="›"
-                            android:textColor="#1C1B1F"
-                            android:textSize="24sp" />
 
                         <TextView
                             android:id="@+id/tvSemMoldes"
@@ -423,24 +417,6 @@
                             android:clipToPadding="false"
                             android:orientation="horizontal"
                             app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
-
-                        <TextView
-                            android:id="@+id/tvSetaEsqTecidos"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_gravity="start|center_vertical"
-                            android:text="‹"
-                            android:textColor="#1C1B1F"
-                            android:textSize="24sp" />
-
-                        <TextView
-                            android:id="@+id/tvSetaDirTecidos"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_gravity="end|center_vertical"
-                            android:text="›"
-                            android:textColor="#1C1B1F"
-                            android:textSize="24sp" />
 
                         <TextView
                             android:id="@+id/tvSemTecidos"

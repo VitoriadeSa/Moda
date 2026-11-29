@@ -75,6 +75,7 @@
         android:layout_marginHorizontal="32dp"
         android:layout_marginBottom="28dp"
         android:text="Guardar Cor"
+        android:backgroundTint="@color/roxo_principal"
         app:layout_constraintTop_toBottomOf="@id/layoutCor"
         app:layout_constraintBottom_toTopOf="@id/tvCoresGuardadas"
         app:layout_constraintStart_toStartOf="parent"

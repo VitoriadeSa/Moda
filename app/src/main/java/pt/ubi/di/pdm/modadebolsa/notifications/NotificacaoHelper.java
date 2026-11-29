@@ -73,7 +73,7 @@ public class NotificacaoHelper {
         }
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.icon_moda)
+                .setSmallIcon(R.drawable.ic_moda)
                 .setContentTitle(projeto.nome)
                 .setContentText(texto)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -81,7 +81,11 @@ public class NotificacaoHelper {
                 .setAutoCancel(true);
 
         // O id do projeto serve de id da notificação: uma por projeto, que se substitui a si mesma
-        NotificationManagerCompat.from(context).notify(projeto.idProjeto, builder.build());
+        // NotificationManagerCompat.from(context).notify(projeto.idProjeto, builder.build());
+
+        // TESTAR NOTIFICAÇÕES NA PRÓPRIA HORA
+        NotificationManagerCompat.from(context)
+                .notify((int) System.currentTimeMillis(), builder.build());
     }
 
     // Início do dia (00:00) de um instante, no fuso horário do telemóvel
