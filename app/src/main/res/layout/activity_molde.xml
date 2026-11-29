@@ -34,7 +34,7 @@
                 <ImageView
                     android:id="@+id/ivMolde"
                     android:layout_width="match_parent"
-                    android:layout_height="220dp"
+                    android:layout_height="420dp"
                     android:contentDescription="@null"
                     android:padding="16dp"
                     android:scaleType="fitCenter" />
