@@ -93,6 +93,7 @@ public class ProjetoActivity extends AppCompatActivity {
         setContentView(binding.getRoot());
 
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_colaboracao);
+        binding.btnVoltar.setOnClickListener(v -> finish());
 
         idProjeto = getIntent().getIntExtra(EXTRA_ID_PROJETO, -1);
         if (idProjeto == -1) {

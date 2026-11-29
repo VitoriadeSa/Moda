@@ -57,6 +57,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
 
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_colaboracao);
         binding.ivLogoTop.setOnClickListener(v -> NavegacaoInferior.irParaInicio(this));
+        binding.btnVoltar.setOnClickListener(v -> finish());
 
         projetoRepository = new RepositoryProvider(this).getProjetoRepository();
 

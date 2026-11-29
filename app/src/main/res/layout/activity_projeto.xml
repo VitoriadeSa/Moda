@@ -7,18 +7,30 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_gradient">
 
+    <ImageButton
+        android:id="@+id/btnVoltar"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginStart="20dp"
+        android:layout_marginTop="56dp"
+        android:background="@drawable/bg_botao_voltar"
+        android:contentDescription="@string/voltar"
+        android:src="@drawable/ic_arrow_back"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
     <!-- Nome do projeto (preenchido no código) -->
     <TextView
         android:id="@+id/tvTitulo"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="20dp"
-        android:layout_marginTop="96dp"
+        android:layout_marginStart="12dp"
         android:text="Projeto"
         android:textColor="#1C1B1F"
         android:textSize="20sp"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintStart_toStartOf="parent" />
+        app:layout_constraintStart_toEndOf="@id/btnVoltar"
+        app:layout_constraintTop_toTopOf="@id/btnVoltar"
+        app:layout_constraintBottom_toBottomOf="@id/btnVoltar" />
 
     <!-- Tudo o que está abaixo do título faz scroll vertical -->
     <androidx.core.widget.NestedScrollView

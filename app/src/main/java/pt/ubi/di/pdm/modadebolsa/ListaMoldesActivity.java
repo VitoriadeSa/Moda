@@ -56,6 +56,8 @@ public class ListaMoldesActivity extends AppCompatActivity {
 
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_moldes);
 
+        binding.btnVoltar.setOnClickListener(v -> finish());
+
         idCategoria = getIntent().getIntExtra(EXTRA_ID_CATEGORIA, -1);
         String nomeCategoria = getIntent().getStringExtra(EXTRA_NOME_CATEGORIA);
         binding.tvTitulo.setText(getString(R.string.moldes_de,
