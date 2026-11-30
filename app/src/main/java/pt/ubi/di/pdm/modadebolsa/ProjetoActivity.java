@@ -46,11 +46,7 @@ public class ProjetoActivity extends AppCompatActivity {
 
     public static final String EXTRA_ID_PROJETO = "idProjeto";
     private String nomeCategoria;
-
-    // Forma de abrir este ecrã: startActivity(ProjetoActivity.novaIntent(this, idProjeto))
-    public static Intent novaIntent(Context context, int idProjeto) {
-        return new Intent(context, ProjetoActivity.class).putExtra(EXTRA_ID_PROJETO, idProjeto);
-    }
+    private static final String EXTRA_NOME_PROJETO = "nomeProjeto";
 
     private static final int TEXTO =
             InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
@@ -63,7 +59,6 @@ public class ProjetoActivity extends AppCompatActivity {
 
     private ProjetoRepository projetoRepository;
     private ItemRepository itemRepository;
-    private EquipaRepository equipaRepository;
     private UtilizadorRepository utilizadorRepository;
     private PermissaoNotificacoes permissaoNotificacoes;
 
@@ -72,12 +67,11 @@ public class ProjetoActivity extends AppCompatActivity {
             new ListaAdapter<>(R.layout.item_tarefa, this::ligarTarefa);
     private final ListaAdapter<Item> adapterFeito =
             new ListaAdapter<>(R.layout.item_tarefa, this::ligarTarefa);
-    private final ListaAdapter<Utilizador> adapterMembros =
-            new ListaAdapter<>(R.layout.item_membro, this::ligarMembro);
     private final ListaAdapter<Cor> adapterCores =
             new ListaAdapter<>(R.layout.layout_cor, this::ligarCor);
     private ItemProjetoAdapter moldeAdapter;
     private ItemProjetoAdapter tecidoAdapter;
+    private String nomeProjeto = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -94,10 +88,12 @@ public class ProjetoActivity extends AppCompatActivity {
             return;
         }
 
+        nomeProjeto = getIntent().getStringExtra(ColaboracaoActivity.EXTRA_NOME_EQUIPA);
+        binding.tvTitulo.setText(nomeProjeto != null ? nomeProjeto : "Projeto");
+
         AppDatabase db = AppDatabase.getInstance(this);
         projetoRepository = new ProjetoRepository(db.projetoDao());
         itemRepository = new ItemRepository(db.itemDao());
-        equipaRepository = new EquipaRepository(db.equipaDao());
         utilizadorRepository = new UtilizadorRepository(db.utilizadorDao());
 
         // Tem de ser criada no onCreate (usa registerForActivityResult)
@@ -126,14 +122,12 @@ public class ProjetoActivity extends AppCompatActivity {
         // Listas simples
         binding.rvPorFazer.setAdapter(adapterPorFazer);
         binding.rvFeito.setAdapter(adapterFeito);
-        binding.rvMembros.setAdapter(adapterMembros);
         binding.rvCores.setAdapter(adapterCores);
 
         // Cliques
         binding.cardDataEntrega.setOnClickListener(v -> escolherData());
         binding.btnAdicionarPorFazer.setOnClickListener(v -> adicionarItem(false));
         binding.btnAdicionarFeito.setOnClickListener(v -> adicionarItem(true));
-        binding.btnAdicionarMembro.setOnClickListener(v -> adicionarMembro());
 
         // TESTAR NOTIFICAÇÕES
         binding.btnTestarNotificacao.setOnClickListener(v -> testarNotificacao());
@@ -174,7 +168,6 @@ public class ProjetoActivity extends AppCompatActivity {
             naUi(this::mostrarCabecalho);
 
             carregarItens();
-            carregarMembros();
 
             projetoRepository.obterMoldes(idProjeto, l -> naUi(() -> {
                 List<ItemProjetoAdapter.Item> itens = new ArrayList<>();
@@ -228,12 +221,6 @@ public class ProjetoActivity extends AppCompatActivity {
                 adapterFeito.setLista(feito);
             });
         });
-    }
-
-    // Os membros do projeto são os membros da equipa a que ele pertence
-    private void carregarMembros() {
-        equipaRepository.obterMembros(projeto.idEquipa,
-                m -> naUi(() -> adapterMembros.setLista(m)));
     }
 
     // ---------- Cabeçalho: título, data e contagem de dias ----------
@@ -319,51 +306,6 @@ public class ProjetoActivity extends AppCompatActivity {
         });
     }
 
-    // ---------- Membros ----------
-
-    private void adicionarMembro() {
-        if (projeto == null) {
-            return;
-        }
-        /* // TODO: Envio de convite, com Supabase, para ser membro
-        Intent envio = new Intent(Intent.ACTION_SEND);
-        envio.setType("text/plain");
-        envio.putExtra(Intent.EXTRA_TEXT, "Junta-te à equipa \"" + nome + "\" na Moda de Bolsa: " + link);
-        startActivity(Intent.createChooser(envio, "Convidar para a equipa"));
-        */
-
-        Dialogos.pedirTexto(this, "Adicionar membro", "Email do utilizador", "", EMAIL, email ->
-                utilizadorRepository.obterPorEmail(email, u -> {
-                    if (u == null) {
-                        naUi(() -> toast("Não existe nenhum utilizador com esse email."));
-                        return;
-                    }
-                    equipaRepository.adicionarMembro(u.idUtilizador, projeto.idEquipa,
-                            id -> naUi(() -> {
-                                toast(id == -1 ? "Já é membro da equipa." : "Membro adicionado.");
-                                carregarMembros();
-                            }));
-                }));
-
-
-    }
-
-    private void ligarMembro(View v, Utilizador u) {
-        ((TextView) v.findViewById(R.id.tvEmailMembro)).setText(u.email);
-
-        v.setOnLongClickListener(x -> {
-            if (projeto == null) return true;
-            Dialogos.confirmar(this, "Remover membro",
-                    "Remover " + u.email + " da equipa? Perde o acesso a todos os projetos da equipa.",
-                    "Remover",
-                    () -> {
-                        equipaRepository.removerMembro(
-                                u.idUtilizador, projeto.idEquipa, r -> carregarMembros());
-                    });
-            return true;
-        });
-    }
-
     // ---------- Cores ----------
 
     private void ligarCor(View v, Cor cor) {
@@ -378,10 +320,6 @@ public class ProjetoActivity extends AppCompatActivity {
 
     // ---------- Auxiliares ----------
 
-    private void configurarLista(int id, RecyclerView.Adapter<?> adapter) {
-        ((RecyclerView) findViewById(id)).setAdapter(adapter);
-    }
-
     // Os callbacks dos repositories correm em thread de fundo
     private void naUi(Runnable acao) {
         if (!isFinishing() && !isDestroyed()) {
@@ -393,11 +331,5 @@ public class ProjetoActivity extends AppCompatActivity {
     private void confirmarRemocao(String tipo, String nome, Runnable acao) {
         Dialogos.confirmar(this, "Remover " + tipo,
                 "Queres remover \"" + nome + "\" deste projeto?", "Remover", acao);
-    }
-
-
-
-    private void toast(String texto) {
-        Toast.makeText(this, texto, Toast.LENGTH_SHORT).show();
     }
 }

@@ -1,11 +1,14 @@
 package pt.ubi.di.pdm.modadebolsa;
 
+import static android.provider.ContactsContract.DisplayNameSources.EMAIL;
+
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -18,6 +21,8 @@ import pt.ubi.di.pdm.modadebolsa.data.Projeto;
 import pt.ubi.di.pdm.modadebolsa.data.repository.ProjetoRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.RepositoryProvider;
 import pt.ubi.di.pdm.modadebolsa.databinding.ActivityListaProjetosBinding;
+import pt.ubi.di.pdm.modadebolsa.ui.Dialogos;
+import pt.ubi.di.pdm.modadebolsa.ui.ListaAdapter;
 import pt.ubi.di.pdm.modadebolsa.ui.ProjetoAdapter;
 import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
 import pt.ubi.di.pdm.modadebolsa.data.repository.*;
@@ -30,11 +35,24 @@ public class ListaProjetosActivity extends AppCompatActivity {
     // Enquanto não existir login, o valor é -1 e a lista mostra todos os projetos.
 
     public static final String EXTRA_ID_PROJETO = "idProjeto";
+    public static final String EXTRA_NOME_EQUIPA = "nomeEquipa";
+
+    private static final int EMAIL =
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+    private static final String EXTRA_NOME_PROJETO = "nomeProjeto";
+
     private @NonNull ActivityListaProjetosBinding binding;
 
     private ProjetoRepository projetoRepository;
     private ProjetoAdapter adapter;
+    private EquipaRepository equipaRepository;
+
+    private UtilizadorRepository utilizadorRepository;
+
+    private final ListaAdapter<Utilizador> adapterMembros =
+            new ListaAdapter<>(R.layout.item_membro, this::ligarMembro);
     private int idEquipa;
+    private String nomeEquipa;
 
 
     @Override
@@ -48,6 +66,9 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 -1
         );
 
+        nomeEquipa = getIntent().getStringExtra(ColaboracaoActivity.EXTRA_NOME_EQUIPA);
+        binding.tvTitulo.setText(nomeEquipa != null ? "Projetos de " + nomeEquipa : "Projetos");
+
         if (idEquipa == -1) {
             Toast.makeText(this, "Não foi possível identificar a equipa.",
                     Toast.LENGTH_SHORT).show();
@@ -60,6 +81,9 @@ public class ListaProjetosActivity extends AppCompatActivity {
         binding.btnVoltar.setOnClickListener(v -> finish());
 
         projetoRepository = new RepositoryProvider(this).getProjetoRepository();
+        AppDatabase db = AppDatabase.getInstance(this);
+        equipaRepository = new EquipaRepository(db.equipaDao());
+        utilizadorRepository = new UtilizadorRepository(db.utilizadorDao());
 
         adapter = new ProjetoAdapter(
 
@@ -67,6 +91,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 projeto -> {
                     Intent i = new Intent(this, ProjetoActivity.class);
                     i.putExtra(EXTRA_ID_PROJETO, projeto.idProjeto);
+                    i.putExtra(EXTRA_NOME_PROJETO, projeto.nome);
                     startActivity(i);
 
                     overridePendingTransition(
@@ -90,6 +115,9 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 }
         );
 
+        binding.rvMembros.setAdapter(adapterMembros);
+        binding.btnAdicionarMembro.setOnClickListener(v -> adicionarMembro());
+
         binding.rvProjetos.setAdapter(adapter);
 
         // Botão "+" para criar novo projeto
@@ -104,6 +132,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         carregarProjetos();
+        carregarMembros();
     }
 
 
@@ -125,6 +154,59 @@ public class ListaProjetosActivity extends AppCompatActivity {
         binding.tvVazio.setVisibility(
                 lista == null || lista.isEmpty() ? View.VISIBLE : View.GONE
         );
+    }
+
+    // Os membros são os da equipa cujos projetos se vê
+    private void carregarMembros() {
+        equipaRepository.obterMembros(idEquipa,
+                m -> naUi(() -> adapterMembros.setLista(m)));
+    }
+
+
+    // ---------- Membros ----------
+
+    private void adicionarMembro() {
+        /* // TODO: Envio de convite, com Supabase, para ser membro
+        Intent envio = new Intent(Intent.ACTION_SEND);
+        envio.setType("text/plain");
+        envio.putExtra(Intent.EXTRA_TEXT, "Junta-te à equipa \"" + nome + "\" na Moda de Bolsa: " + link);
+        startActivity(Intent.createChooser(envio, "Convidar para a equipa"));
+        */
+
+        Dialogos.pedirTexto(this, "Adicionar membro", "Email do utilizador", "", EMAIL, email ->
+                utilizadorRepository.obterPorEmail(email, u -> {
+                    if (u == null) {
+                        naUi(() -> toast("Não existe nenhum utilizador com esse email."));
+                        return;
+                    }
+                    equipaRepository.adicionarMembro(u.idUtilizador, idEquipa,
+                            id -> naUi(() -> {
+                                toast(id == -1 ? "Já é membro da equipa." : "Membro adicionado.");
+                                carregarMembros();
+                            }));
+                }));
+
+
+    }
+
+    private void ligarMembro(View v, Utilizador u) {
+        ((TextView) v.findViewById(R.id.tvEmailMembro)).setText(u.email);
+
+        v.setOnLongClickListener(x -> {
+            Dialogos.confirmar(this, "Remover membro",
+                    "Remover " + u.email + " da equipa? Perde o acesso a todos os projetos da equipa.",
+                    "Remover",
+                    () -> {
+                        equipaRepository.removerMembro(u.idUtilizador, idEquipa, r -> carregarMembros());
+                    });
+            return true;
+        });
+    }
+
+    private void naUi(Runnable acao) {
+        if (!isFinishing() && !isDestroyed()) {
+            runOnUiThread(acao);
+        }
     }
 
     // ---------- Novo projeto ----------
@@ -203,5 +285,9 @@ public class ListaProjetosActivity extends AppCompatActivity {
         container.setPadding(margem, margem / 2, margem, 0);
         container.addView(view);
         return container;
+    }
+
+    private void toast(String texto) {
+        Toast.makeText(this, texto, Toast.LENGTH_SHORT).show();
     }
 }

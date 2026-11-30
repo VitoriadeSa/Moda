@@ -30,6 +30,8 @@ public class ColaboracaoActivity extends AppCompatActivity {
     private static final String CHAVE_ID_UTILIZADOR = "idUtilizador";
     public static final String EXTRA_ID_EQUIPA = "idEquipa";
 
+    public static final String EXTRA_NOME_EQUIPA = "nomeEquipa";
+
     private @NonNull ActivityColaboracaoBinding binding;
 
     private EquipaRepository equipaRepository;
@@ -59,6 +61,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
                 equipa -> {
                     Intent i = new Intent(this, ListaProjetosActivity.class);
                     i.putExtra(EXTRA_ID_EQUIPA, equipa.idEquipa);
+                    i.putExtra(EXTRA_NOME_EQUIPA, equipa.nome);
                     startActivity(i);
 
                     overridePendingTransition(

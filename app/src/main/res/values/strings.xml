@@ -36,8 +36,8 @@
     <string name="home_bem_vindo">Bem-vindo!</string>
     <string name="home_moldes_recentes">Moldes Recentes</string>
     <string name="home_tecidos_recentes">Tecidos Recentes</string>
-    <string name="home_paletas_recentes">Paletas Recentes</string>
+    <string name="home_paletas_recentes">Cores Recentes</string>
     <string name="home_sem_moldes">Nenhum molde recente guardado</string>
     <string name="home_sem_tecidos">Nenhum tecido recente guardado</string>
-    <string name="home_sem_paletas">Nenhuma paleta recente guardada</string>
+    <string name="home_sem_paletas">Nenhuma cor recente guardada</string>
 </resources>
