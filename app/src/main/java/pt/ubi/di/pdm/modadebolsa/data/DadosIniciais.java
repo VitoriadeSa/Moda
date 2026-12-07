@@ -82,6 +82,15 @@ public final class DadosIniciais {
 
     private static final String CREDITOS_EXEMPLO = "Este molde pertence ao site exemplo.com.";
 
+    /**
+     * Imagem de pré-visualização do molde: tem o mesmo nome do PDF, mas .jpg,
+     * e fica em app/src/main/assets/moldes/previews/.
+     * Ex.: "saia-lapis.pdf" -> "asset:moldes/previews/saia-lapis.jpg"
+     */
+    static String imagemPreview(String ficheiroPdf) {
+        return "asset:moldes/previews/" + ficheiroPdf.replaceAll("(?i)\\.pdf$", ".jpg");
+    }
+
     private static void molde(
             SupportSQLiteDatabase db,
             String categoria,
@@ -97,8 +106,9 @@ public final class DadosIniciais {
                         ") VALUES (" +
                         "?, " +
                         "(SELECT idCategoria FROM CategoriaMolde WHERE nomeCategoria = ? LIMIT 1), " +
-                        "?, NULL, ?, ?, ?, 0)",
+                        "?, ?, ?, ?, ?, 0)",
                 new Object[]{nome, categoria, CREDITOS_EXEMPLO,
+                        imagemPreview(ficheiroPdf),
                         "asset:moldes/" + ficheiroPdf, dificuldade, tamanhos}
         );
     }

@@ -61,9 +61,10 @@ public class RecenteAdapter extends RecyclerView.Adapter<RecenteAdapter.VH> {
     public void onBindViewHolder(@NonNull VH holder, int position) {
         Item item = itens.get(position);
         holder.b.tvNomeRecente.setText(item.nome);
+        boolean foto = preencher || ImagemUtil.temImagem(holder.itemView.getContext(), item.pathImagem);
         holder.b.ivRecente.setScaleType(
-                preencher ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
-        int padding = preencher ? 0 : (int) (8 * holder.itemView.getResources()
+                foto ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+        int padding = foto ? 0 : (int) (8 * holder.itemView.getResources()
                 .getDisplayMetrics().density);
         holder.b.ivRecente.setPadding(padding, padding, padding, padding);
         ImagemUtil.carregar(holder.b.ivRecente, item.pathImagem, item.placeholder);

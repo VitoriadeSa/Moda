@@ -117,7 +117,7 @@ public class MoldeActivity extends AppCompatActivity {
         binding.ivMolde.setOnClickListener(abrirPreview);
         binding.tvVerPdf.setOnClickListener(abrirPreview);
 
-        boolean semImagem = m.pathImagem == null || m.pathImagem.trim().isEmpty();
+        boolean semImagem = !ImagemUtil.temImagem(this, m.pathImagem);
         if (semImagem) {
             PdfUtil.carregarMiniatura(this, m, 480, bitmap -> {
                 if (isFinishing() || isDestroyed()) return;

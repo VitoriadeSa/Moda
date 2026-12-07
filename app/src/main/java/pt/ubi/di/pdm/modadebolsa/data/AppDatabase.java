@@ -27,7 +27,7 @@ import pt.ubi.di.pdm.modadebolsa.data.dao.*;
                 CorProjeto.class,
                 MembroEquipa.class
         },
-        version = 4,
+        version = 5,
         exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -65,7 +65,7 @@ public abstract class AppDatabase extends RoomDatabase {
                                     AppDatabase.class,
                                     "moda_de_bolsa.db"
                             )
-                            .addMigrations(Migrations.MIGRATION_2_3)
+                            .addMigrations(Migrations.MIGRATION_2_3, Migrations.MIGRATION_4_5)
                             .addCallback(DadosIniciais.callback())
                             .build();
                 }

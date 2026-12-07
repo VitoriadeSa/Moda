@@ -70,11 +70,12 @@ public class ItemProjetoAdapter extends RecyclerView.Adapter<ItemProjetoAdapter.
 
         holder.b.tvNomeRecente.setText(item.nome);
 
+        boolean foto = preencher || ImagemUtil.temImagem(holder.itemView.getContext(), item.pathImagem);
         holder.b.ivRecente.setScaleType(
-                preencher ? ImageView.ScaleType.CENTER_CROP
+                foto ? ImageView.ScaleType.CENTER_CROP
                         : ImageView.ScaleType.FIT_CENTER);
 
-        int padding = preencher ? 0 : (int) (8 *
+        int padding = foto ? 0 : (int) (8 *
                                              holder.itemView.getResources().getDisplayMetrics().density);
 
         holder.b.ivRecente.setPadding(padding, padding, padding, padding);

@@ -2,6 +2,7 @@ package pt.ubi.di.pdm.modadebolsa.ui;
 
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
@@ -44,7 +45,14 @@ public class CategoriaAdapter extends RecyclerView.Adapter<CategoriaAdapter.VH> 
     public void onBindViewHolder(@NonNull VH holder, int position) {
         CategoriaMolde cat = lista.get(position);
         holder.b.tvNome.setText(cat.nomeCategoria);
-        holder.b.ivCategoria.setImageResource(Silhuetas.paraCategoria(cat.nomeCategoria));
+        String imagem = Silhuetas.imagemCategoria(cat.nomeCategoria);
+        boolean foto = ImagemUtil.temImagem(holder.itemView.getContext(), imagem);
+        int pad = foto ? 0 : (int) (8 * holder.itemView.getResources().getDisplayMetrics().density);
+        holder.b.ivCategoria.setScaleType(foto ? ImageView.ScaleType.CENTER_CROP
+                : ImageView.ScaleType.FIT_CENTER);
+        holder.b.ivCategoria.setPadding(pad, pad, pad, pad);
+        ImagemUtil.carregar(holder.b.ivCategoria, imagem,
+                Silhuetas.paraCategoria(cat.nomeCategoria));
         holder.b.getRoot().setOnClickListener(v -> listener.onClick(cat));
     }
 

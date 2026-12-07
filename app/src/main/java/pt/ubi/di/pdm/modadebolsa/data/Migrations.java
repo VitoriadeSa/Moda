@@ -99,4 +99,17 @@ public class Migrations {
                     "ON `CorProjeto` (`idProjeto`)");
         }
     };
+
+    // Versão 4 -> 5: sem alterações de esquema. Só preenche pathImagem nos moldes que
+    // já existiam (criados com pathImagem = NULL) com a imagem de pré-visualização.
+    public static final Migration MIGRATION_4_5 = new Migration(4, 5) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("UPDATE Molde SET pathImagem = " +
+                    "replace(replace(pathDocumentoPDF, 'asset:moldes/', 'asset:moldes/previews/'), " +
+                    "'.pdf', '.jpg') " +
+                    "WHERE (pathImagem IS NULL OR pathImagem = '') " +
+                    "AND pathDocumentoPDF LIKE 'asset:moldes/%.pdf'");
+        }
+    };
 }

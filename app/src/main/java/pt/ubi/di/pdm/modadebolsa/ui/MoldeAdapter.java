@@ -2,6 +2,7 @@ package pt.ubi.di.pdm.modadebolsa.ui;
 
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
@@ -50,6 +51,11 @@ public class MoldeAdapter extends RecyclerView.Adapter<MoldeAdapter.VH> {
     public void onBindViewHolder(@NonNull VH holder, int position) {
         Molde m = visiveis.get(position);
         holder.b.tvNomeMolde.setText(m.nomeMolde);
+        boolean foto = ImagemUtil.temImagem(holder.itemView.getContext(), m.pathImagem);
+        int pad = foto ? 0 : (int) (8 * holder.itemView.getResources().getDisplayMetrics().density);
+        holder.b.ivMolde.setScaleType(foto ? ImageView.ScaleType.CENTER_CROP
+                : ImageView.ScaleType.FIT_CENTER);
+        holder.b.ivMolde.setPadding(pad, pad, pad, pad);
         ImagemUtil.carregar(holder.b.ivMolde, m.pathImagem, placeholder);
         holder.itemView.setOnClickListener(v -> listener.onClick(m));
     }
