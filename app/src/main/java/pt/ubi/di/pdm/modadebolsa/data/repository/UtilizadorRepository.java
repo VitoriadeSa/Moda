@@ -2,6 +2,7 @@ package pt.ubi.di.pdm.modadebolsa.data.repository;
 
 import android.database.sqlite.SQLiteConstraintException;
 
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 
 import pt.ubi.di.pdm.modadebolsa.data.Utilizador;
@@ -17,11 +18,18 @@ public class UtilizadorRepository {
         this.executorService = DatabaseExecutor.getExecutor();
     }
 
+    private String normalizarEmail(String email) {
+        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+    }
+
     // Inserir utilizador (devolve id = -1 se o email já existir)
     public void inserir(Utilizador utilizador, OnInsertCallback callback) {
         executorService.execute(() -> {
             long id;
             try {
+                if (utilizador != null) {
+                    utilizador.email = normalizarEmail(utilizador.email);
+                }
                 id = utilizadorDao.inserir(utilizador);
             } catch (SQLiteConstraintException e) {
                 id = -1;
@@ -47,7 +55,7 @@ public class UtilizadorRepository {
     // Obter utilizador por email (útil para o login)
     public void obterPorEmail(String email, OnUtilizadorCallback callback) {
         executorService.execute(() -> {
-            Utilizador utilizador = utilizadorDao.obterPorEmail(email);
+            Utilizador utilizador = utilizadorDao.obterPorEmail(normalizarEmail(email));
 
             if (callback != null) {
                 callback.onResult(utilizador);
@@ -58,7 +66,7 @@ public class UtilizadorRepository {
     // Verificar se um email já está registado
     public void emailExiste(String email, OnBooleanCallback callback) {
         executorService.execute(() -> {
-            boolean existe = utilizadorDao.contarPorEmail(email) > 0;
+            boolean existe = utilizadorDao.contarPorEmail(normalizarEmail(email)) > 0;
 
             if (callback != null) {
                 callback.onResult(existe);
@@ -87,9 +95,6 @@ public class UtilizadorRepository {
             }
         });
     }
-
-
-    // Callbacks
 
     public interface OnInsertCallback {
         void onResult(long id);

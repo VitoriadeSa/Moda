@@ -85,6 +85,13 @@ public class MainActivity extends AppCompatActivity {
         }
         carregarRecentes();
         corRepository.obterRecentes(MAX_CORES, cores -> naUi(() -> mostrarCores(cores)));
+
+        new SincronizadorSupabase(this).sincronizarTudo((sucesso, detalhe) -> {
+            if (sucesso && !isFinishing()) {
+                carregarRecentes();
+                corRepository.obterRecentes(MAX_CORES, cores -> naUi(() -> mostrarCores(cores)));
+            }
+        });
     }
 
     private void abrir(Intent i) {

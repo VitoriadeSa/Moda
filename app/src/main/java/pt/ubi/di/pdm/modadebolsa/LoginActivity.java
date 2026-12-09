@@ -100,7 +100,7 @@ public class LoginActivity extends AppCompatActivity {
 
     private void submeter() {
         String nome = etNome.getText().toString().trim();
-        String email = etEmail.getText().toString().trim();
+        String email = etEmail.getText().toString().trim().toLowerCase(Locale.ROOT);
         String password = etPassword.getText().toString().trim();
         String confirmarPassword = etConfirmarPassword.getText().toString().trim();
 
@@ -143,7 +143,9 @@ public class LoginActivity extends AppCompatActivity {
                 if (supabaseAuth.getAccessToken() != null) {
                     sessaoManager.definirAccessToken(supabaseAuth.getAccessToken());
                 }
-                String emailFinal = (userEmail != null && !userEmail.isEmpty()) ? userEmail : email;
+                String emailFinal = (userEmail != null && !userEmail.trim().isEmpty())
+                        ? userEmail.trim().toLowerCase(Locale.ROOT)
+                        : email;
                 guardarContaLocalEAtivar(emailFinal, passwordHash, eraRegisto);
             }
 
@@ -187,18 +189,29 @@ public class LoginActivity extends AppCompatActivity {
                 utilizadorRepository.inserir(novoUtilizador, id -> {
                     if (id > 0) {
                         sessaoManager.definirUtilizadorAtivo((int) id);
+                        concluirEntradaLocal(eraRegisto);
+                    } else {
+                        utilizadorRepository.obterPorEmail(email, recuperado -> {
+                            if (recuperado != null) {
+                                sessaoManager.definirUtilizadorAtivo(recuperado.idUtilizador);
+                            }
+                            concluirEntradaLocal(eraRegisto);
+                        });
                     }
-                    runOnUiThread(() -> {
-                        setLoading(false);
-                        Toast.makeText(
-                                LoginActivity.this,
-                                eraRegisto ? "Conta criada com sucesso!" : "Bem-vindo(a)!",
-                                Toast.LENGTH_SHORT
-                        ).show();
-                        irParaAppPrincipal();
-                    });
                 });
             }
+        });
+    }
+
+    private void concluirEntradaLocal(boolean eraRegisto) {
+        runOnUiThread(() -> {
+            setLoading(false);
+            Toast.makeText(
+                    LoginActivity.this,
+                    eraRegisto ? "Conta criada com sucesso!" : "Bem-vindo(a)!",
+                    Toast.LENGTH_SHORT
+            ).show();
+            irParaAppPrincipal();
         });
     }
 
@@ -262,7 +275,7 @@ public class LoginActivity extends AppCompatActivity {
                 .setMessage("Introduz o teu e-mail para receberes o link de recuperação.")
                 .setView(inputEmail)
                 .setPositiveButton("Enviar", (dialog, which) -> {
-                    String emailRecuperacao = inputEmail.getText().toString().trim();
+                    String emailRecuperacao = inputEmail.getText().toString().trim().toLowerCase(Locale.ROOT);
                     if (emailRecuperacao.isEmpty()) {
                         Toast.makeText(this, "Indica um e-mail válido.", Toast.LENGTH_SHORT).show();
                         return;

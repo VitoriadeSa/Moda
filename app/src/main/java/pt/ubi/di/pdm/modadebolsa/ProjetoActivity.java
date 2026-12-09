@@ -219,6 +219,12 @@ public class ProjetoActivity extends AppCompatActivity {
         idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
         carregar();
         sincronizarProjetoComSupabase();
+
+        new SincronizadorSupabase(this).sincronizarTudo((sucesso, detalhe) -> {
+            if (sucesso && !isFinishing()) {
+                runOnUiThread(this::carregar);
+            }
+        });
     }
 
     private void carregar() {

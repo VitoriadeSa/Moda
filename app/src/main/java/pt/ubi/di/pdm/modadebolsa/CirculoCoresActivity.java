@@ -87,6 +87,12 @@ public class CirculoCoresActivity extends AppCompatActivity {
         super.onResume();
         carregarCores();
         sincronizarCoresComSupabase(false);
+
+        new SincronizadorSupabase(this).sincronizarTudo((sucesso, detalhe) -> {
+            if (sucesso && !isFinishing()) {
+                runOnUiThread(this::carregarCores);
+            }
+        });
     }
 
     private void mostrarCor(int cor) {
