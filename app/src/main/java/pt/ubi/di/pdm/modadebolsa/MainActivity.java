@@ -80,6 +80,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (isFinishing() || corRepository == null) {
+            return;
+        }
         carregarRecentes();
         corRepository.obterRecentes(MAX_CORES, cores -> naUi(() -> mostrarCores(cores)));
     }
@@ -94,6 +97,9 @@ public class MainActivity extends AppCompatActivity {
         List<Integer> idsTecidos = RecentesStore.obter(this, RecentesStore.TECIDOS);
 
         executor.execute(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
             AppDatabase db = AppDatabase.getInstance(this);
 
             List<RecenteAdapter.Item> moldes = new ArrayList<>();

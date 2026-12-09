@@ -5,8 +5,10 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.Log;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -20,11 +22,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -37,6 +41,8 @@ import pt.ubi.di.pdm.modadebolsa.ui.EquipaAdapter;
 import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
 
 public class ColaboracaoActivity extends AppCompatActivity {
+
+    private static final String TAG = "ModaConvite";
 
     // Alinhado com a configuração do SupabaseAuth
     private static final String SUPABASE_URL = "https://vjqvzvoijendzefjpfbp.supabase.co";
@@ -105,6 +111,15 @@ public class ColaboracaoActivity extends AppCompatActivity {
 
         // Botão de logout
         binding.fabLogout.setOnClickListener(v -> confirmarLogout());
+
+        processarLinkConvite(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        processarLinkConvite(intent);
     }
 
     // Recarrega sempre que o ecrã volta a ficar visível e sincroniza quando houver rede
@@ -114,6 +129,161 @@ public class ColaboracaoActivity extends AppCompatActivity {
         idUtilizador = sessaoManager.obterUtilizadorAtivo();
         carregarEquipas();
         sincronizarEquipasComSupabase();
+    }
+
+    // ---------- Convite por link ----------
+
+    private void processarLinkConvite(Intent intent) {
+        if (intent == null || intent.getData() == null) {
+            return;
+        }
+
+        Uri uri = intent.getData();
+        if (!"modadebolsa".equalsIgnoreCase(uri.getScheme())
+                || !"convite".equalsIgnoreCase(uri.getHost())) {
+            return;
+        }
+
+        intent.setData(null);
+
+        if (sessaoManager != null) {
+            idUtilizador = sessaoManager.obterUtilizadorAtivo();
+        }
+
+        String paramEquipa = uri.getQueryParameter("equipa");
+        String nomeParam = uri.getQueryParameter("nome");
+
+        final int idEquipaConvite;
+        try {
+            idEquipaConvite = paramEquipa != null ? Integer.parseInt(paramEquipa.trim()) : -1;
+        } catch (NumberFormatException e) {
+            Toast.makeText(this, "Link de convite inválido.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (idEquipaConvite <= 0) {
+            Toast.makeText(this, "Equipa do convite inválida.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final String nomeEquipaConvite = (nomeParam != null && !nomeParam.trim().isEmpty())
+                ? nomeParam.trim()
+                : "Equipa #" + idEquipaConvite;
+
+        String token = obterBearerTokenValido();
+
+        if (token == null || token.trim().isEmpty()) {
+            Log.e(TAG, "Sem access_token válido em SupabaseAuth ou SessaoManager");
+            Toast.makeText(this, "Inicia sessão primeiro para aceitar o convite.", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(this, LoginActivity.class));
+            return;
+        }
+
+        final String tokenFinal = token.trim();
+
+        DatabaseExecutor.getExecutor().execute(() -> {
+            if (!temInternet()) {
+                runOnUiThread(() -> Toast.makeText(
+                        this,
+                        "Sem internet. Liga a rede para aceitar o convite.",
+                        Toast.LENGTH_SHORT
+                ).show());
+                return;
+            }
+
+            try {
+                Log.d(TAG, "A obter UUID com token (len=" + tokenFinal.length() + ")");
+                String uuidUtilizador = obterUuidUtilizadorAutenticado(tokenFinal);
+                if (uuidUtilizador == null || uuidUtilizador.isEmpty()) {
+                    Log.e(TAG, "UUID vazio retornado por /auth/v1/user");
+                    runOnUiThread(() -> Toast.makeText(
+                            this,
+                            "Não foi possível identificar a conta na Supabase.",
+                            Toast.LENGTH_SHORT
+                    ).show());
+                    return;
+                }
+
+                JSONArray existentes = getSupabaseComToken(
+                        "membro_equipa",
+                        "select=id_equipa,id_utilizador&id_equipa=eq." + idEquipaConvite
+                                + "&id_utilizador=eq." + URLEncoder.encode(uuidUtilizador, StandardCharsets.UTF_8.name()),
+                        tokenFinal
+                );
+
+                if (existentes.length() == 0) {
+                    JSONObject membro = new JSONObject();
+                    membro.put("id_equipa", idEquipaConvite);
+                    membro.put("id_utilizador", uuidUtilizador);
+                    try {
+                        postSupabaseComToken("membro_equipa", membro, tokenFinal);
+                    } catch (Exception postEx) {
+                        String msg = postEx.getMessage() != null ? postEx.getMessage() : "";
+                        if (!msg.contains("HTTP 409")) {
+                            throw postEx;
+                        }
+                        Log.w(TAG, "Conflito 409 ao inserir em membro_equipa (membro já existente): " + msg);
+                    }
+                }
+
+                if (idUtilizador != -1) {
+                    equipaRepository.adicionarMembro(idUtilizador, idEquipaConvite, null);
+                }
+
+                runOnUiThread(() -> {
+                    Toast.makeText(
+                            this,
+                            "Entraste na equipa \"" + nomeEquipaConvite + "\"!",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                    carregarEquipas();
+                    Intent abreProjetos = new Intent(this, ListaProjetosActivity.class);
+                    abreProjetos.putExtra(EXTRA_ID_EQUIPA, idEquipaConvite);
+                    abreProjetos.putExtra(EXTRA_NOME_EQUIPA, nomeEquipaConvite);
+                    startActivity(abreProjetos);
+                });
+            } catch (Exception e) {
+                String detalhe = e.getMessage() != null ? e.getMessage() : "Erro desconhecido";
+                Log.e(TAG, "Falha ao aceitar convite: " + detalhe, e);
+                runOnUiThread(() -> Toast.makeText(
+                        this,
+                        "Erro ao aceitar convite: " + detalhe,
+                        Toast.LENGTH_LONG
+                ).show());
+            }
+        });
+    }
+
+    private String obterBearerTokenValido() {
+        if (supabaseAuth != null && supabaseAuth.getAccessToken() != null
+                && !supabaseAuth.getAccessToken().trim().isEmpty()) {
+            return supabaseAuth.getAccessToken().trim();
+        }
+        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
+                && !sessaoManager.obterAccessToken().trim().isEmpty()) {
+            return sessaoManager.obterAccessToken().trim();
+        }
+        return null;
+    }
+
+    private String obterUuidUtilizadorAutenticado(String bearerToken) throws Exception {
+        URL url = new URL(SUPABASE_URL + "/auth/v1/user");
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
+        conn.setRequestMethod("GET");
+        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+        conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+
+        int code = conn.getResponseCode();
+        String corpo = lerResposta(conn, code);
+        conn.disconnect();
+
+        if (code < 200 || code >= 300) {
+            throw new Exception("HTTP " + code + " (/auth/v1/user): " + corpo);
+        }
+        JSONObject userJson = new JSONObject(corpo);
+        return userJson.optString("id", "");
     }
 
     // ---------- Logout ----------
@@ -298,25 +468,22 @@ public class ColaboracaoActivity extends AppCompatActivity {
     }
 
     private String obterTokenAuth() {
-        if (supabaseAuth != null && supabaseAuth.getAccessToken() != null
-                && !supabaseAuth.getAccessToken().isEmpty()) {
-            return supabaseAuth.getAccessToken();
-        }
-        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
-                && !sessaoManager.obterAccessToken().isEmpty()) {
-            return sessaoManager.obterAccessToken();
-        }
-        return SUPABASE_ANON_KEY;
+        String token = obterBearerTokenValido();
+        return token != null ? token : SUPABASE_ANON_KEY;
     }
 
     private void postSupabase(String tabela, JSONObject payload) throws Exception {
+        postSupabaseComToken(tabela, payload, obterTokenAuth());
+    }
+
+    private void postSupabaseComToken(String tabela, JSONObject payload, String bearerToken) throws Exception {
         URL url = new URL(SUPABASE_URL + "/rest/v1/" + tabela);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(8000);
         conn.setRequestMethod("POST");
         conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
+        conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("Prefer", "return=minimal");
         conn.setDoOutput(true);
@@ -326,13 +493,18 @@ public class ColaboracaoActivity extends AppCompatActivity {
         }
 
         int code = conn.getResponseCode();
+        String corpo = lerResposta(conn, code);
         conn.disconnect();
         if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code);
+            throw new Exception("HTTP " + code + " (POST " + tabela + "): " + corpo);
         }
     }
 
     private JSONArray getSupabase(String tabela, String query) throws Exception {
+        return getSupabaseComToken(tabela, query, obterTokenAuth());
+    }
+
+    private JSONArray getSupabaseComToken(String tabela, String query, String bearerToken) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela
                 + (query != null && !query.isEmpty() ? "?" + query : "");
         URL url = new URL(endpoint);
@@ -341,26 +513,32 @@ public class ColaboracaoActivity extends AppCompatActivity {
         conn.setReadTimeout(8000);
         conn.setRequestMethod("GET");
         conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
+        conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
         conn.setRequestProperty("Accept", "application/json");
 
         int code = conn.getResponseCode();
-        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-        StringBuilder sb = new StringBuilder();
-        if (is != null) {
-            try (BufferedReader br = new BufferedReader(
-                    new InputStreamReader(is, StandardCharsets.UTF_8))) {
-                String linha;
-                while ((linha = br.readLine()) != null) {
-                    sb.append(linha);
-                }
-            }
-        }
+        String corpo = lerResposta(conn, code);
         conn.disconnect();
         if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code);
+            throw new Exception("HTTP " + code + " (GET " + tabela + "): " + corpo);
         }
-        return new JSONArray(sb.toString());
+        return new JSONArray(corpo);
+    }
+
+    private String lerResposta(HttpURLConnection conn, int code) throws IOException {
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        if (is == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            String linha;
+            while ((linha = br.readLine()) != null) {
+                sb.append(linha);
+            }
+        }
+        return sb.toString();
     }
 
     // ---------- Auxiliares dos diálogos ----------

@@ -1,5 +1,7 @@
 package pt.ubi.di.pdm.modadebolsa;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
@@ -29,12 +31,10 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Locale;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Projeto;
 import pt.ubi.di.pdm.modadebolsa.data.Utilizador;
-import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
 import pt.ubi.di.pdm.modadebolsa.data.repository.EquipaRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.ProjetoRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.RepositoryProvider;
@@ -52,9 +52,6 @@ public class ListaProjetosActivity extends AppCompatActivity {
 
     public static final String EXTRA_ID_PROJETO = "idProjeto";
     public static final String EXTRA_NOME_EQUIPA = "nomeEquipa";
-
-    private static final int EMAIL =
-            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
     private static final String EXTRA_NOME_PROJETO = "nomeProjeto";
 
     private @NonNull ActivityListaProjetosBinding binding;
@@ -171,57 +168,42 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 m -> naUi(() -> adapterMembros.setLista(m)));
     }
 
-    // ---------- Membros & Convite Supabase ----------
+    // ---------- Convite por link ----------
 
     private void adicionarMembro() {
-        Dialogos.pedirTexto(this, "Convidar membro", "Email do utilizador", "", EMAIL, email -> {
-            String emailLimpo = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
-            if (emailLimpo.isEmpty()) {
-                naUi(() -> toast("Indica um email válido."));
-                return;
-            }
+        String nomeLimpo = (nomeEquipa != null && !nomeEquipa.trim().isEmpty())
+                ? nomeEquipa.trim()
+                : "Equipa";
+        String nomeEncoded;
+        try {
+            nomeEncoded = URLEncoder.encode(nomeLimpo, StandardCharsets.UTF_8.name());
+        } catch (Exception e) {
+            nomeEncoded = nomeLimpo;
+        }
 
-            if (!temInternet()) {
-                naUi(() -> toast("Sem rede. O convite à equipa requer Supabase."));
-                return;
-            }
+        final String linkConvite = "modadebolsa://convite?equipa=" + idEquipa + "&nome=" + nomeEncoded;
+        final String mensagemPartilha = "Entra na equipa \"" + nomeLimpo + "\" no Moda de Bolsa:\n" + linkConvite;
 
-            DatabaseExecutor.getExecutor().execute(() -> {
-                try {
-                    String encoded = URLEncoder.encode(emailLimpo, StandardCharsets.UTF_8.name());
-                    JSONArray perfis = getSupabase(
-                            "perfil_utilizador",
-                            "select=id_utilizador,email&email=eq." + encoded
-                    );
-
-                    if (perfis.length() == 0) {
-                        naUi(() -> toast("Não existe nenhum perfil na Supabase com esse email."));
-                        return;
+        new AlertDialog.Builder(this)
+                .setTitle("Convidar por link")
+                .setMessage("Partilha este link com quem queres adicionar à equipa:\n\n" + linkConvite)
+                .setPositiveButton("Partilhar", (dialog, which) -> {
+                    Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                    sendIntent.setType("text/plain");
+                    sendIntent.putExtra(Intent.EXTRA_TEXT, mensagemPartilha);
+                    startActivity(Intent.createChooser(sendIntent, "Partilhar convite da equipa"));
+                })
+                .setNeutralButton("Copiar link", (dialog, which) -> {
+                    ClipboardManager clipboard =
+                            (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        ClipData clip = ClipData.newPlainText("Link de convite", linkConvite);
+                        clipboard.setPrimaryClip(clip);
+                        toast("Link de convite copiado!");
                     }
-
-                    String uuidUtilizador = perfis.getJSONObject(0).getString("id_utilizador");
-                    JSONObject membro = new JSONObject();
-                    membro.put("id_utilizador", uuidUtilizador);
-                    membro.put("id_equipa", idEquipa);
-
-                    postSupabase("membro_equipa", membro);
-
-                    // Se o utilizador também existir na BD local, associa à equipa localmente
-                    utilizadorRepository.obterPorEmail(emailLimpo, u -> {
-                        if (u != null) {
-                            equipaRepository.adicionarMembro(u.idUtilizador, idEquipa, id -> carregarMembros());
-                        }
-                    });
-
-                    naUi(() -> {
-                        toast("Membro convidado e adicionado à equipa!");
-                        carregarMembros();
-                    });
-                } catch (Exception e) {
-                    naUi(() -> toast("Erro ao convidar membro: " + e.getMessage()));
-                }
-            });
-        });
+                })
+                .setNegativeButton("Fechar", null)
+                .show();
     }
 
     private void ligarMembro(View v, Utilizador u) {
@@ -270,7 +252,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
     }
 
     private void enviarProjetoSupabase(String nomeProjeto) {
-        DatabaseExecutor.getExecutor().execute(() -> {
+        new Thread(() -> {
             if (!temInternet()) return;
             try {
                 JSONObject json = new JSONObject();
@@ -279,11 +261,11 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 postSupabase("projeto", json);
             } catch (Exception ignored) {
             }
-        });
+        }).start();
     }
 
     private void sincronizarProjetosComSupabase() {
-        DatabaseExecutor.getExecutor().execute(() -> {
+        new Thread(() -> {
             if (!temInternet()) return;
             try {
                 JSONArray remotos = getSupabase(
@@ -316,7 +298,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 });
             } catch (Exception ignored) {
             }
-        });
+        }).start();
     }
 
     private boolean temInternet() {
