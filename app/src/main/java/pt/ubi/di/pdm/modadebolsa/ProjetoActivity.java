@@ -57,11 +57,10 @@ import pt.ubi.di.pdm.modadebolsa.ui.Silhuetas;
 public class ProjetoActivity extends AppCompatActivity {
 
     public static final String EXTRA_ID_PROJETO = "idProjeto";
+    public static final String EXTRA_NOME_PROJETO = "nomeProjeto";
+
     private static final String SUPABASE_URL = "https://vjqvzvoijendzefjpfbp.supabase.co";
     private static final String SUPABASE_ANON_KEY = "sb_publishable_TTBDalIlfgb0pzXIq5Bnrw_eXrnQgM6";
-
-    private String nomeCategoria;
-    private static final String EXTRA_NOME_PROJETO = "nomeProjeto";
 
     private static final int TEXTO =
             InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
@@ -109,8 +108,8 @@ public class ProjetoActivity extends AppCompatActivity {
         supabaseAuth = new SupabaseAuth(this);
         idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
 
-        nomeProjeto = getIntent().getStringExtra(ColaboracaoActivity.EXTRA_NOME_EQUIPA);
-        binding.tvTitulo.setText(nomeProjeto != null ? nomeProjeto : "Projeto");
+        nomeProjeto = getIntent().getStringExtra(EXTRA_NOME_PROJETO);
+        binding.tvTitulo.setText(nomeProjeto != null && !nomeProjeto.isEmpty() ? nomeProjeto : "Projeto");
 
         AppDatabase db = AppDatabase.getInstance(this);
         projetoRepository = new ProjetoRepository(db.projetoDao());
@@ -145,6 +144,9 @@ public class ProjetoActivity extends AppCompatActivity {
         binding.btnAdicionarPorFazer.setOnClickListener(v -> adicionarItem(false));
         binding.btnAdicionarFeito.setOnClickListener(v -> adicionarItem(true));
         binding.btnTestarNotificacao.setOnClickListener(v -> testarNotificacao());
+
+        // Se tiveres um botão no layout para convidar membro, descomenta e ajusta o id:
+        // binding.btnConvidarMembro.setOnClickListener(v -> abrirDialogoConvidarMembro());
     }
 
     public void abrirDialogoConvidarMembro() {
@@ -359,7 +361,7 @@ public class ProjetoActivity extends AppCompatActivity {
                                 molde.idMolde,
                                 molde.nomeMolde,
                                 molde.pathImagem,
-                                Silhuetas.paraCategoria(nomeCategoria)
+                                Silhuetas.paraCategoria(null)
                         ));
                     }
                 }
