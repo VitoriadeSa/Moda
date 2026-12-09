@@ -15,6 +15,14 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputLayout;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Locale;
+
+import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
+import pt.ubi.di.pdm.modadebolsa.data.Utilizador;
+import pt.ubi.di.pdm.modadebolsa.data.repository.UtilizadorRepository;
+
 public class LoginActivity extends AppCompatActivity {
 
     private static final int MIN_PASSWORD_LENGTH = 8;
@@ -26,6 +34,8 @@ public class LoginActivity extends AppCompatActivity {
     private ProgressBar progressBar;
 
     private SupabaseAuth supabaseAuth;
+    private UtilizadorRepository utilizadorRepository;
+    private SessaoManager sessaoManager;
     private boolean modoRegisto = false;
 
     @Override
@@ -34,8 +44,12 @@ public class LoginActivity extends AppCompatActivity {
         setContentView(R.layout.activity_login);
 
         supabaseAuth = new SupabaseAuth(this);
+        sessaoManager = new SessaoManager(this);
+        utilizadorRepository = new UtilizadorRepository(
+                AppDatabase.getInstance(this).utilizadorDao()
+        );
 
-        if (supabaseAuth.isLoggedIn()) {
+        if (supabaseAuth.isLoggedIn() || sessaoManager.temUtilizadorAtivo()) {
             irParaAppPrincipal();
             return;
         }
@@ -120,23 +134,29 @@ public class LoginActivity extends AppCompatActivity {
         }
 
         setLoading(true);
+        boolean eraRegisto = modoRegisto;
+        String passwordHash = gerarHashPassword(password);
 
         SupabaseAuth.AuthCallback callback = new SupabaseAuth.AuthCallback() {
             @Override
             public void onSuccess(String userId, String userEmail) {
-                setLoading(false);
-                Toast.makeText(
-                        LoginActivity.this,
-                        modoRegisto ? "Conta criada com sucesso!" : "Bem-vindo(a)!",
-                        Toast.LENGTH_SHORT
-                ).show();
-                irParaAppPrincipal();
+                if (supabaseAuth.getAccessToken() != null) {
+                    sessaoManager.definirAccessToken(supabaseAuth.getAccessToken());
+                }
+                String emailFinal = (userEmail != null && !userEmail.isEmpty()) ? userEmail : email;
+                guardarContaLocalEAtivar(emailFinal, passwordHash, eraRegisto);
             }
 
             @Override
             public void onError(String message) {
-                setLoading(false);
-                Toast.makeText(LoginActivity.this, message, Toast.LENGTH_LONG).show();
+                if (!eraRegisto) {
+                    tentarLoginLocalOffline(email, passwordHash, message);
+                } else {
+                    runOnUiThread(() -> {
+                        setLoading(false);
+                        Toast.makeText(LoginActivity.this, message, Toast.LENGTH_LONG).show();
+                    });
+                }
             }
         };
 
@@ -144,6 +164,77 @@ public class LoginActivity extends AppCompatActivity {
             supabaseAuth.signUp(nome, email, password, callback);
         } else {
             supabaseAuth.signIn(email, password, callback);
+        }
+    }
+
+    private void guardarContaLocalEAtivar(String email, String passwordHash, boolean eraRegisto) {
+        utilizadorRepository.obterPorEmail(email, existente -> {
+            if (existente != null) {
+                utilizadorRepository.atualizarPasswordHash(existente.idUtilizador, passwordHash, r -> {
+                    sessaoManager.definirUtilizadorAtivo(existente.idUtilizador);
+                    runOnUiThread(() -> {
+                        setLoading(false);
+                        Toast.makeText(
+                                LoginActivity.this,
+                                eraRegisto ? "Conta criada com sucesso!" : "Bem-vindo(a)!",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                        irParaAppPrincipal();
+                    });
+                });
+            } else {
+                Utilizador novoUtilizador = new Utilizador(email, passwordHash);
+                utilizadorRepository.inserir(novoUtilizador, id -> {
+                    if (id > 0) {
+                        sessaoManager.definirUtilizadorAtivo((int) id);
+                    }
+                    runOnUiThread(() -> {
+                        setLoading(false);
+                        Toast.makeText(
+                                LoginActivity.this,
+                                eraRegisto ? "Conta criada com sucesso!" : "Bem-vindo(a)!",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                        irParaAppPrincipal();
+                    });
+                });
+            }
+        });
+    }
+
+    private void tentarLoginLocalOffline(String email, String passwordHash, String erroRemoto) {
+        utilizadorRepository.obterPorEmail(email, local -> {
+            if (local != null && local.passwordHash != null && local.passwordHash.equals(passwordHash)) {
+                sessaoManager.definirUtilizadorAtivo(local.idUtilizador);
+                runOnUiThread(() -> {
+                    setLoading(false);
+                    Toast.makeText(
+                            LoginActivity.this,
+                            "Sem rede: sessão iniciada com conta local.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                    irParaAppPrincipal();
+                });
+            } else {
+                runOnUiThread(() -> {
+                    setLoading(false);
+                    Toast.makeText(LoginActivity.this, erroRemoto, Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private String gerarHashPassword(String senha) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hashBytes = digest.digest(senha.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : hashBytes) {
+                sb.append(String.format(Locale.US, "%02x", b));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return senha;
         }
     }
 

@@ -1,8 +1,10 @@
 package pt.ubi.di.pdm.modadebolsa;
 
-import static android.provider.ContactsContract.DisplayNameSources.EMAIL;
-
+import android.content.Context;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -15,24 +17,38 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
-import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
+
+import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Projeto;
+import pt.ubi.di.pdm.modadebolsa.data.Utilizador;
+import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
+import pt.ubi.di.pdm.modadebolsa.data.repository.EquipaRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.ProjetoRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.RepositoryProvider;
+import pt.ubi.di.pdm.modadebolsa.data.repository.UtilizadorRepository;
 import pt.ubi.di.pdm.modadebolsa.databinding.ActivityListaProjetosBinding;
 import pt.ubi.di.pdm.modadebolsa.ui.Dialogos;
 import pt.ubi.di.pdm.modadebolsa.ui.ListaAdapter;
-import pt.ubi.di.pdm.modadebolsa.ui.ProjetoAdapter;
 import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
-import pt.ubi.di.pdm.modadebolsa.data.repository.*;
-import pt.ubi.di.pdm.modadebolsa.data.*;
-
+import pt.ubi.di.pdm.modadebolsa.ui.ProjetoAdapter;
 
 public class ListaProjetosActivity extends AppCompatActivity {
 
-    // Onde se guarda o utilizador autenticado.
-    // Enquanto não existir login, o valor é -1 e a lista mostra todos os projetos.
+    private static final String SUPABASE_URL = "https://vjqvzvoijendzefjpfbp.supabase.co";
+    private static final String SUPABASE_ANON_KEY = "sb_publishable_TTBDalIlfgb0pzXIq5Bnrw_eXrnQgM6";
 
     public static final String EXTRA_ID_PROJETO = "idProjeto";
     public static final String EXTRA_NOME_EQUIPA = "nomeEquipa";
@@ -46,14 +62,15 @@ public class ListaProjetosActivity extends AppCompatActivity {
     private ProjetoRepository projetoRepository;
     private ProjetoAdapter adapter;
     private EquipaRepository equipaRepository;
-
     private UtilizadorRepository utilizadorRepository;
+    private SessaoManager sessaoManager;
+    private SupabaseAuth supabaseAuth;
 
     private final ListaAdapter<Utilizador> adapterMembros =
             new ListaAdapter<>(R.layout.item_membro, this::ligarMembro);
     private int idEquipa;
     private String nomeEquipa;
-
+    private int idUtilizadorAtivo;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -76,6 +93,10 @@ public class ListaProjetosActivity extends AppCompatActivity {
             return;
         }
 
+        sessaoManager = new SessaoManager(this);
+        supabaseAuth = new SupabaseAuth(this);
+        idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
+
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_colaboracao);
         binding.ivLogoTop.setOnClickListener(v -> NavegacaoInferior.irParaInicio(this));
         binding.btnVoltar.setOnClickListener(v -> finish());
@@ -86,8 +107,6 @@ public class ListaProjetosActivity extends AppCompatActivity {
         utilizadorRepository = new UtilizadorRepository(db.utilizadorDao());
 
         adapter = new ProjetoAdapter(
-
-                // Clique num projeto
                 projeto -> {
                     Intent i = new Intent(this, ProjetoActivity.class);
                     i.putExtra(EXTRA_ID_PROJETO, projeto.idProjeto);
@@ -99,10 +118,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
                             R.anim.slide_out_left
                     );
                 },
-
-                // Menu: editar e eliminar
                 new ProjetoAdapter.OnProjetoMenuListener() {
-
                     @Override
                     public void onEditar(Projeto projeto) {
                         mostrarDialogoEditarProjeto(projeto);
@@ -120,29 +136,23 @@ public class ListaProjetosActivity extends AppCompatActivity {
 
         binding.rvProjetos.setAdapter(adapter);
 
-        // Botão "+" para criar novo projeto
-        View.OnClickListener novoProjeto = v -> mostrarDialogoNovoProjeto();
         binding.fabNovoProjeto.setOnClickListener(
                 v -> mostrarDialogoNovoProjeto()
         );
     }
 
-    // Recarrega sempre que o ecrã volta a ficar visível
     @Override
     protected void onResume() {
         super.onResume();
+        idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
         carregarProjetos();
         carregarMembros();
+        sincronizarProjetosComSupabase();
     }
-
-
-    // ---------- Carregar a lista ----------
 
     private void carregarProjetos() {
         ProjetoRepository.OnListaProjetosCallback callback =
                 lista -> runOnUiThread(() -> mostrarProjetos(lista));
-
-
         projetoRepository.obterPorEquipa(idEquipa, callback);
     }
 
@@ -156,37 +166,62 @@ public class ListaProjetosActivity extends AppCompatActivity {
         );
     }
 
-    // Os membros são os da equipa cujos projetos se vê
     private void carregarMembros() {
         equipaRepository.obterMembros(idEquipa,
                 m -> naUi(() -> adapterMembros.setLista(m)));
     }
 
-
-    // ---------- Membros ----------
+    // ---------- Membros & Convite Supabase ----------
 
     private void adicionarMembro() {
-        /* // TODO: Envio de convite, com Supabase, para ser membro
-        Intent envio = new Intent(Intent.ACTION_SEND);
-        envio.setType("text/plain");
-        envio.putExtra(Intent.EXTRA_TEXT, "Junta-te à equipa \"" + nome + "\" na Moda de Bolsa: " + link);
-        startActivity(Intent.createChooser(envio, "Convidar para a equipa"));
-        */
+        Dialogos.pedirTexto(this, "Convidar membro", "Email do utilizador", "", EMAIL, email -> {
+            String emailLimpo = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+            if (emailLimpo.isEmpty()) {
+                naUi(() -> toast("Indica um email válido."));
+                return;
+            }
 
-        Dialogos.pedirTexto(this, "Adicionar membro", "Email do utilizador", "", EMAIL, email ->
-                utilizadorRepository.obterPorEmail(email, u -> {
-                    if (u == null) {
-                        naUi(() -> toast("Não existe nenhum utilizador com esse email."));
+            if (!temInternet()) {
+                naUi(() -> toast("Sem rede. O convite à equipa requer Supabase."));
+                return;
+            }
+
+            DatabaseExecutor.getExecutor().execute(() -> {
+                try {
+                    String encoded = URLEncoder.encode(emailLimpo, StandardCharsets.UTF_8.name());
+                    JSONArray perfis = getSupabase(
+                            "perfil_utilizador",
+                            "select=id_utilizador,email&email=eq." + encoded
+                    );
+
+                    if (perfis.length() == 0) {
+                        naUi(() -> toast("Não existe nenhum perfil na Supabase com esse email."));
                         return;
                     }
-                    equipaRepository.adicionarMembro(u.idUtilizador, idEquipa,
-                            id -> naUi(() -> {
-                                toast(id == -1 ? "Já é membro da equipa." : "Membro adicionado.");
-                                carregarMembros();
-                            }));
-                }));
 
+                    String uuidUtilizador = perfis.getJSONObject(0).getString("id_utilizador");
+                    JSONObject membro = new JSONObject();
+                    membro.put("id_utilizador", uuidUtilizador);
+                    membro.put("id_equipa", idEquipa);
 
+                    postSupabase("membro_equipa", membro);
+
+                    // Se o utilizador também existir na BD local, associa à equipa localmente
+                    utilizadorRepository.obterPorEmail(emailLimpo, u -> {
+                        if (u != null) {
+                            equipaRepository.adicionarMembro(u.idUtilizador, idEquipa, id -> carregarMembros());
+                        }
+                    });
+
+                    naUi(() -> {
+                        toast("Membro convidado e adicionado à equipa!");
+                        carregarMembros();
+                    });
+                } catch (Exception e) {
+                    naUi(() -> toast("Erro ao convidar membro: " + e.getMessage()));
+                }
+            });
+        });
     }
 
     private void ligarMembro(View v, Utilizador u) {
@@ -196,9 +231,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
             Dialogos.confirmar(this, "Remover membro",
                     "Remover " + u.email + " da equipa? Perde o acesso a todos os projetos da equipa.",
                     "Remover",
-                    () -> {
-                        equipaRepository.removerMembro(u.idUtilizador, idEquipa, r -> carregarMembros());
-                    });
+                    () -> equipaRepository.removerMembro(u.idUtilizador, idEquipa, r -> carregarMembros()));
             return true;
         });
     }
@@ -209,7 +242,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
         }
     }
 
-    // ---------- Novo projeto ----------
+    // ---------- Projetos + Sync ----------
 
     private void mostrarDialogoNovoProjeto() {
         EditText input = criarCampoNome("");
@@ -232,9 +265,138 @@ public class ListaProjetosActivity extends AppCompatActivity {
     private void criarProjeto(String nome) {
         projetoRepository.inserir(new Projeto(idEquipa, nome), id -> {
             carregarProjetos();
+            enviarProjetoSupabase(nome);
         });
     }
 
+    private void enviarProjetoSupabase(String nomeProjeto) {
+        DatabaseExecutor.getExecutor().execute(() -> {
+            if (!temInternet()) return;
+            try {
+                JSONObject json = new JSONObject();
+                json.put("nome", nomeProjeto);
+                json.put("id_equipa", idEquipa);
+                postSupabase("projeto", json);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void sincronizarProjetosComSupabase() {
+        DatabaseExecutor.getExecutor().execute(() -> {
+            if (!temInternet()) return;
+            try {
+                JSONArray remotos = getSupabase(
+                        "projeto",
+                        "select=id_projeto,id_equipa,nome&id_equipa=eq." + idEquipa
+                );
+                projetoRepository.obterPorEquipa(idEquipa, locais -> {
+                    for (int i = 0; i < remotos.length(); i++) {
+                        try {
+                            JSONObject obj = remotos.getJSONObject(i);
+                            String nomeRemoto = obj.optString("nome", "").trim();
+                            if (nomeRemoto.isEmpty()) continue;
+
+                            boolean existe = false;
+                            if (locais != null) {
+                                for (Projeto p : locais) {
+                                    if (nomeRemoto.equalsIgnoreCase(p.nome)) {
+                                        existe = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!existe) {
+                                projetoRepository.inserir(new Projeto(idEquipa, nomeRemoto), null);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    carregarProjetos();
+                });
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private boolean temInternet() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return false;
+        Network net = cm.getActiveNetwork();
+        if (net == null) return false;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+        return caps != null && (
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        );
+    }
+
+    private String obterTokenAuth() {
+        if (supabaseAuth != null && supabaseAuth.getAccessToken() != null
+                && !supabaseAuth.getAccessToken().isEmpty()) {
+            return supabaseAuth.getAccessToken();
+        }
+        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
+                && !sessaoManager.obterAccessToken().isEmpty()) {
+            return sessaoManager.obterAccessToken();
+        }
+        return SUPABASE_ANON_KEY;
+    }
+
+    private void postSupabase(String tabela, JSONObject payload) throws Exception {
+        URL url = new URL(SUPABASE_URL + "/rest/v1/" + tabela);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Prefer", "return=minimal");
+        conn.setDoOutput(true);
+
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+        }
+
+        int code = conn.getResponseCode();
+        conn.disconnect();
+        if (code < 200 || code >= 300) {
+            throw new Exception("HTTP " + code);
+        }
+    }
+
+    private JSONArray getSupabase(String tabela, String query) throws Exception {
+        String endpoint = SUPABASE_URL + "/rest/v1/" + tabela
+                + (query != null && !query.isEmpty() ? "?" + query : "");
+        URL url = new URL(endpoint);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
+        conn.setRequestMethod("GET");
+        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
+        conn.setRequestProperty("Accept", "application/json");
+
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (is != null) {
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                String linha;
+                while ((linha = br.readLine()) != null) {
+                    sb.append(linha);
+                }
+            }
+        }
+        conn.disconnect();
+        if (code < 200 || code >= 300) {
+            throw new Exception("HTTP " + code);
+        }
+        return new JSONArray(sb.toString());
+    }
 
     private void mostrarDialogoEditarProjeto(Projeto projeto) {
         EditText input = criarCampoNome(projeto.nome);
@@ -265,9 +427,6 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 .show();
     }
 
-
-    // ---------- Auxiliares dos diálogos ----------
-
     private EditText criarCampoNome(String textoInicial) {
         EditText input = new EditText(this);
         input.setHint("Nome do projeto");
@@ -278,7 +437,6 @@ public class ListaProjetosActivity extends AppCompatActivity {
         return input;
     }
 
-    // Dá margem ao campo dentro do diálogo
     private FrameLayout envolver(View view) {
         int margem = (int) (24 * getResources().getDisplayMetrics().density);
         FrameLayout container = new FrameLayout(this);

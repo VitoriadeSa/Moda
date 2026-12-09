@@ -1,6 +1,9 @@
 package pt.ubi.di.pdm.modadebolsa;
 
-import android.content.Intent;
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -10,29 +13,42 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.RecyclerView;
 
-import java.util.ArrayList;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-import pt.ubi.di.pdm.modadebolsa.data.Item;
-import pt.ubi.di.pdm.modadebolsa.data.repository.ProjetoRepository;
-import pt.ubi.di.pdm.modadebolsa.databinding.ActivityCirculoCoresBinding;
-import pt.ubi.di.pdm.modadebolsa.ui.Dialogos;
-import pt.ubi.di.pdm.modadebolsa.ui.ListaAdapter;
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
 import pt.ubi.di.pdm.modadebolsa.data.repository.CorRepository;
-import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
+import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
+import pt.ubi.di.pdm.modadebolsa.data.repository.ProjetoRepository;
+import pt.ubi.di.pdm.modadebolsa.databinding.ActivityCirculoCoresBinding;
 import pt.ubi.di.pdm.modadebolsa.ui.CorUtil;
+import pt.ubi.di.pdm.modadebolsa.ui.Dialogos;
+import pt.ubi.di.pdm.modadebolsa.ui.ListaAdapter;
+import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
 import pt.ubi.di.pdm.modadebolsa.ui.SeletorProjeto;
 
 public class CirculoCoresActivity extends AppCompatActivity {
 
+    // Substitui pelos dados do teu projeto Supabase
+    private static final String SUPABASE_URL = "https://SEU_PROJETO.supabase.co";
+    private static final String SUPABASE_ANON_KEY = "SUA_ANON_KEY";
+
     private CorRepository corRepository;
     private ProjetoRepository projetoRepository;
+    private SessaoManager sessaoManager;
     private ListaAdapter<Cor> adapterGuardadas;
     private TextView tvCoresGuardadas;
 
-    private Cor cor;
     private String hexAtual;
     private ActivityCirculoCoresBinding binding;
 
@@ -42,28 +58,35 @@ public class CirculoCoresActivity extends AppCompatActivity {
         binding = ActivityCirculoCoresBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
-        corRepository = new CorRepository(AppDatabase.getInstance(this).corDao());
-        projetoRepository = new ProjetoRepository(AppDatabase.getInstance(this).projetoDao());
+        AppDatabase db = AppDatabase.getInstance(this);
+        corRepository = new CorRepository(db.corDao());
+        projetoRepository = new ProjetoRepository(db.projetoDao());
+        sessaoManager = new SessaoManager(this);
 
         tvCoresGuardadas = findViewById(R.id.tvCoresGuardadas);
 
         binding.ivLogoTop.setOnClickListener(v -> NavegacaoInferior.irParaInicio(this));
 
-        // Roda de cores
         CirculoCoresView roda = new CirculoCoresView(this);
         ((FrameLayout) findViewById(R.id.containerColorWheel)).addView(roda);
         roda.setOnColorChangeListener(this::mostrarCor);
-        mostrarCor(roda.getColor()); // cor inicial
+        mostrarCor(roda.getColor());
 
-        // Cores guardadas (BD)
         adapterGuardadas = new ListaAdapter<>(R.layout.layout_cor, this::ligarCor);
-
         ((RecyclerView) findViewById(R.id.rvCoresGuardadas)).setAdapter(adapterGuardadas);
 
         findViewById(R.id.btnGuardarCor).setOnClickListener(v -> guardarCor());
 
         NavegacaoInferior.configurar(this, findViewById(R.id.bottomNav), R.id.nav_cores);
         carregarCores();
+        sincronizarCoresComSupabase(false);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        carregarCores();
+        sincronizarCoresComSupabase(false);
     }
 
     private void mostrarCor(int cor) {
@@ -71,19 +94,20 @@ public class CirculoCoresActivity extends AppCompatActivity {
         CorUtil.mostrar(findViewById(R.id.layoutCor), hexAtual);
     }
 
-    // Guarda a cor selecionada na BD (se ainda não existir)
+    // Guarda sempre primeiro na BD local; se houver rede, tenta enviar para a Supabase
     private void guardarCor() {
-        String hex = hexAtual; // cópia: a cor pode mudar enquanto a BD responde
+        String hex = hexAtual;
 
         corRepository.obterPorHex(hex, existente -> {
             if (existente != null) {
                 naUi(() -> toast("Esta cor já está guardada."));
                 return;
             }
-            // AJUSTA ao construtor da tua entidade Cor
-            corRepository.inserir(new Cor(hex, false), id -> {
+            Cor novaCor = new Cor(hex, false);
+            corRepository.inserir(novaCor, id -> {
                 naUi(() -> toast("Cor guardada!"));
                 carregarCores();
+                sincronizarCoresComSupabase(false);
             });
         });
     }
@@ -96,14 +120,146 @@ public class CirculoCoresActivity extends AppCompatActivity {
         }));
     }
 
-    // Os callbacks dos repositories correm em thread de fundo
+    private void sincronizarCoresComSupabase(boolean avisarSeFalhar) {
+        DatabaseExecutor.getExecutor().execute(() -> {
+            if (!temInternet()) {
+                if (avisarSeFalhar) {
+                    naUi(() -> toast("Sem rede. A usar dados locais."));
+                }
+                return;
+            }
+
+            try {
+                corRepository.obterTodas(coresLocais -> {
+                    if (coresLocais == null) return;
+                    for (Cor c : coresLocais) {
+                        try {
+                            JSONObject json = new JSONObject();
+                            json.put("codigo_hex", c.codigoHex);
+                            json.put("nome", c.nome != null ? c.nome : c.codigoHex);
+                            json.put("favorito", c.favorito);
+                            postSupabase("cor", json);
+                        } catch (Exception ignored) {
+                            // Mantém resiliência se um registo já existir ou falhar temporariamente
+                        }
+                    }
+                });
+
+                JSONArray remotos = getSupabase("cor", "select=id_cor,nome,codigo_hex,favorito");
+                corRepository.obterTodas(listaAtual -> {
+                    for (int i = 0; i < remotos.length(); i++) {
+                        try {
+                            JSONObject obj = remotos.getJSONObject(i);
+                            String hex = obj.optString("codigo_hex", "");
+                            boolean fav = obj.optBoolean("favorito", false);
+                            if (hex.isEmpty()) continue;
+
+                            boolean jaExiste = false;
+                            if (listaAtual != null) {
+                                for (Cor local : listaAtual) {
+                                    if (hex.equalsIgnoreCase(local.codigoHex)) {
+                                        jaExiste = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!jaExiste) {
+                                corRepository.inserir(new Cor(hex, fav), null);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    carregarCores();
+                });
+            } catch (Exception e) {
+                if (avisarSeFalhar) {
+                    naUi(() -> toast("Falha de rede na sincronização."));
+                }
+            }
+        });
+    }
+
+    private boolean temInternet() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return false;
+        Network net = cm.getActiveNetwork();
+        if (net == null) return false;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+        return caps != null && (
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        );
+    }
+
+    private String obterTokenAuth() {
+        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
+                && !sessaoManager.obterAccessToken().isEmpty()) {
+            return sessaoManager.obterAccessToken();
+        }
+        return SUPABASE_ANON_KEY;
+    }
+
+    private void postSupabase(String tabela, JSONObject payload) throws Exception {
+        URL url = new URL(SUPABASE_URL + "/rest/v1/" + tabela);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Prefer", "return=minimal");
+        conn.setDoOutput(true);
+
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+        }
+
+        int code = conn.getResponseCode();
+        conn.disconnect();
+        if (code < 200 || code >= 300) {
+            throw new Exception("HTTP " + code);
+        }
+    }
+
+    private JSONArray getSupabase(String tabela, String query) throws Exception {
+        String endpoint = SUPABASE_URL + "/rest/v1/" + tabela
+                + (query != null && !query.isEmpty() ? "?" + query : "");
+        URL url = new URL(endpoint);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
+        conn.setRequestMethod("GET");
+        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
+        conn.setRequestProperty("Accept", "application/json");
+
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (is != null) {
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                String linha;
+                while ((linha = br.readLine()) != null) {
+                    sb.append(linha);
+                }
+            }
+        }
+        conn.disconnect();
+        if (code < 200 || code >= 300) {
+            throw new Exception("HTTP " + code);
+        }
+        return new JSONArray(sb.toString());
+    }
+
     private void naUi(Runnable acao) {
         if (!isFinishing() && !isDestroyed()) {
             runOnUiThread(acao);
         }
     }
 
-    // Mostra a cor. Toque longo: elimina.
     private void ligarCor(View v, Cor cor) {
         CorUtil.mostrar(v, cor.codigoHex);
 
