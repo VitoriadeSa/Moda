@@ -56,6 +56,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
     private SupabaseAuth supabaseAuth;
     private SessaoManager sessaoManager;
     private FilaPendentes filaPendentes;
+    private SincronizadorSupabase sincronizadorSupabase;
     private EquipaAdapter adapter;
     private int idUtilizador;
 
@@ -68,6 +69,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
         supabaseAuth = new SupabaseAuth(this);
         sessaoManager = new SessaoManager(this);
         filaPendentes = new FilaPendentes(this);
+        sincronizadorSupabase = new SincronizadorSupabase(this);
 
         NavegacaoInferior.configurar(this, binding.bottomNav, R.id.nav_colaboracao);
         binding.ivLogoTop.setOnClickListener(v -> NavegacaoInferior.irParaInicio(this));
@@ -121,7 +123,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
         carregarEquipas();
         sincronizarEquipasComSupabase();
 
-        new SincronizadorSupabase(this).sincronizarTudo((sucesso, detalhe) -> {
+        sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
             if (sucesso && !isFinishing()) {
                 runOnUiThread(this::carregarEquipas);
             }
@@ -505,6 +507,39 @@ public class ColaboracaoActivity extends AppCompatActivity {
                     @Override
                     public void eliminarProjeto(int idEquipa, String nomeProjeto) throws Exception {
                         eliminarProjetoDiretoSupabase(idEquipa, nomeProjeto);
+                    }
+
+                    @Override
+                    public void enviarItem(int idProjeto, String conteudo, boolean concluido) throws Exception {
+                        sincronizadorSupabase.enviarItemDiretoSupabase(idProjeto, conteudo, concluido);
+                    }
+
+                    @Override
+                    public void editarItem(int idProjeto, String conteudoAntigo, String novoConteudo) throws Exception {
+                        sincronizadorSupabase.editarItemDiretoSupabase(idProjeto, conteudoAntigo, novoConteudo);
+                    }
+
+                    @Override
+                    public void atualizarConcluidoItem(int idProjeto, String conteudo, boolean concluido) throws Exception {
+                        sincronizadorSupabase.atualizarConcluidoItemDiretoSupabase(idProjeto, conteudo, concluido);
+                    }
+
+                    @Override
+                    public void eliminarItem(int idProjeto, String conteudo) throws Exception {
+                        sincronizadorSupabase.eliminarItemDiretoSupabase(idProjeto, conteudo);
+                    }
+
+                    @Override
+                    public void alterarAssociacao(
+                            boolean adicionar,
+                            int idProjeto,
+                            String tabelaAssociacao,
+                            String colunaFilho,
+                            String chaveLocal
+                    ) throws Exception {
+                        sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                                adicionar, idProjeto, tabelaAssociacao, colunaFilho, chaveLocal
+                        );
                     }
                 });
 
