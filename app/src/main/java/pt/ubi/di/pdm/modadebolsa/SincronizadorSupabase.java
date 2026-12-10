@@ -307,6 +307,11 @@ public class SincronizadorSupabase {
         if (idProjetoRemoto <= 0) {
             throw new Exception("id_projeto remoto não encontrado para idLocal=" + idProjetoLocal);
         }
+
+        if (adicionar) {
+            garantirPaiRemotoExiste(tabelaAssociacao, chaveLocal);
+        }
+
         int idFilhoRemoto = resolverIdFilhoRemoto(tabelaAssociacao, chaveLocal);
         if (idFilhoRemoto <= 0) {
             throw new Exception("ID remoto não encontrado em " + tabelaAssociacao + " para chave=" + chaveLocal);
@@ -326,6 +331,79 @@ public class SincronizadorSupabase {
             }
         } else {
             delete(tabelaAssociacao, "id_projeto=eq." + idProjetoRemoto + "&" + colunaFilho + "=eq." + idFilhoRemoto);
+        }
+    }
+
+    private void garantirPaiRemotoExiste(String tabelaAssociacao, String chaveLocal) throws Exception {
+        if ("tecido_projeto".equals(tabelaAssociacao)) {
+            if (resolverIdFilhoRemoto("tecido_projeto", chaveLocal) > 0) return;
+            List<Tecido> locais = db.tecidoDao().obterTodos();
+            for (Tecido t : locais) {
+                if (t.nome != null && chaveLocal.equalsIgnoreCase(t.nome.trim())) {
+                    JSONObject body = new JSONObject();
+                    body.put("nome", t.nome.trim());
+                    if (t.pathDocumentoPDF != null && !t.pathDocumentoPDF.trim().isEmpty()) {
+                        body.put("path_documento_pdf", t.pathDocumentoPDF.trim());
+                    }
+                    if (t.pathImagem != null && !t.pathImagem.trim().isEmpty()) {
+                        body.put("path_imagem", t.pathImagem.trim());
+                    }
+                    body.put("favorito", t.favorito);
+                    try {
+                        post("tecido", body);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Aviso ao enviar tecido para Supabase: " + e.getMessage());
+                    }
+                    return;
+                }
+            }
+        } else if ("molde_projeto".equals(tabelaAssociacao)) {
+            if (resolverIdFilhoRemoto("molde_projeto", chaveLocal) > 0) return;
+            List<Molde> locais = db.moldeDao().obterTodos();
+            for (Molde m : locais) {
+                String chaveMolde = (m.pathDocumentoPDF != null && !m.pathDocumentoPDF.trim().isEmpty())
+                        ? m.pathDocumentoPDF.trim()
+                        : (m.nomeMolde != null ? m.nomeMolde.trim() : "");
+                if (!chaveMolde.isEmpty() && chaveLocal.equalsIgnoreCase(chaveMolde)) {
+                    JSONObject body = new JSONObject();
+                    if (m.pathDocumentoPDF != null && !m.pathDocumentoPDF.trim().isEmpty()) {
+                        body.put("path_documento_pdf", m.pathDocumentoPDF.trim());
+                    }
+                    if (m.pathImagem != null && !m.pathImagem.trim().isEmpty()) {
+                        body.put("path_imagem", m.pathImagem.trim());
+                    }
+                    if (m.creditos != null && !m.creditos.trim().isEmpty()) {
+                        body.put("creditos", m.creditos.trim());
+                    }
+                    if (m.dificuldade != null && !m.dificuldade.trim().isEmpty()) {
+                        body.put("dificuldade", m.dificuldade.trim());
+                    }
+                    body.put("favorito", m.favorito);
+                    try {
+                        post("molde", body);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Aviso ao enviar molde para Supabase: " + e.getMessage());
+                    }
+                    return;
+                }
+            }
+        } else if ("cor_projeto".equals(tabelaAssociacao)) {
+            if (resolverIdFilhoRemoto("cor_projeto", chaveLocal) > 0) return;
+            List<Cor> locais = db.corDao().obterTodas();
+            for (Cor c : locais) {
+                if (c.codigoHex != null && chaveLocal.equalsIgnoreCase(c.codigoHex.trim())) {
+                    JSONObject body = new JSONObject();
+                    body.put("codigo_hex", c.codigoHex.trim());
+                    body.put("nome", (c.nome != null && !c.nome.trim().isEmpty()) ? c.nome.trim() : c.codigoHex.trim());
+                    body.put("favorito", c.favorito);
+                    try {
+                        post("cor", body);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Aviso ao enviar cor para Supabase: " + e.getMessage());
+                    }
+                    return;
+                }
+            }
         }
     }
 
