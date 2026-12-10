@@ -8,6 +8,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.Log;
 import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -50,6 +51,8 @@ import pt.ubi.di.pdm.modadebolsa.ui.Silhuetas;
 
 public class ProjetoActivity extends AppCompatActivity {
 
+    private static final String TAG = "ProjetoActivitySync";
+
     public static final String EXTRA_ID_PROJETO = "idProjeto";
     public static final String EXTRA_NOME_PROJETO = "nomeProjeto";
 
@@ -64,10 +67,12 @@ public class ProjetoActivity extends AppCompatActivity {
     private int idUtilizadorAtivo;
     private volatile Projeto projeto;
 
+    private AppDatabase db;
     private ProjetoRepository projetoRepository;
     private ItemRepository itemRepository;
     private SessaoManager sessaoManager;
     private SupabaseAuth supabaseAuth;
+    private SincronizadorSupabase sincronizadorSupabase;
     private PermissaoNotificacoes permissaoNotificacoes;
 
     private final ListaAdapter<Item> adapterPorFazer =
@@ -97,12 +102,13 @@ public class ProjetoActivity extends AppCompatActivity {
 
         sessaoManager = new SessaoManager(this);
         supabaseAuth = new SupabaseAuth(this);
+        sincronizadorSupabase = new SincronizadorSupabase(this);
         idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
 
         nomeProjeto = getIntent().getStringExtra(EXTRA_NOME_PROJETO);
         binding.tvTitulo.setText(nomeProjeto != null && !nomeProjeto.isEmpty() ? nomeProjeto : "Projeto");
 
-        AppDatabase db = AppDatabase.getInstance(this);
+        db = AppDatabase.getInstance(this);
         projetoRepository = new ProjetoRepository(db.projetoDao());
         itemRepository = new ItemRepository(db.itemDao());
         permissaoNotificacoes = new PermissaoNotificacoes(this);
@@ -113,7 +119,10 @@ public class ProjetoActivity extends AppCompatActivity {
             startActivity(intent);
         });
         moldeAdapter.setOnItemLongClick(item -> confirmarRemocao("molde", item.nome, () ->
-                projetoRepository.removerMolde(item.id, idProjeto, r -> carregar())));
+                projetoRepository.removerMolde(item.id, idProjeto, r -> {
+                    carregar();
+                    removerAssociacaoMoldeSupabase(item.id);
+                })));
         binding.rvMoldes.setAdapter(moldeAdapter);
 
         tecidoAdapter = new ItemProjetoAdapter(true, item -> {
@@ -122,7 +131,10 @@ public class ProjetoActivity extends AppCompatActivity {
             startActivity(intent);
         });
         tecidoAdapter.setOnItemLongClick(item -> confirmarRemocao("tecido", item.nome, () ->
-                projetoRepository.removerTecido(item.id, idProjeto, r -> carregar())));
+                projetoRepository.removerTecido(item.id, idProjeto, r -> {
+                    carregar();
+                    sincronizarAssociacaoSupabase(false, "tecido_projeto", "id_tecido", item.nome);
+                })));
         binding.rvTecidos.setAdapter(tecidoAdapter);
 
         binding.rvPorFazer.setAdapter(adapterPorFazer);
@@ -133,6 +145,40 @@ public class ProjetoActivity extends AppCompatActivity {
         binding.btnAdicionarPorFazer.setOnClickListener(v -> adicionarItem(false));
         binding.btnAdicionarFeito.setOnClickListener(v -> adicionarItem(true));
         binding.btnTestarNotificacao.setOnClickListener(v -> testarNotificacao());
+    }
+
+    private void removerAssociacaoMoldeSupabase(int idMolde) {
+        DatabaseExecutor.getExecutor().execute(() -> {
+            if (!temInternet()) return;
+            try {
+                Molde m = db.moldeDao().obterPorId(idMolde);
+                if (m != null && m.pathDocumentoPDF != null && !m.pathDocumentoPDF.trim().isEmpty()) {
+                    sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                            false, idProjeto, "molde_projeto", "id_molde", m.pathDocumentoPDF.trim()
+                    );
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Erro ao remover molde_projeto na Supabase: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    private void sincronizarAssociacaoSupabase(
+            boolean adicionar,
+            String tabelaAssociacao,
+            String colunaFilho,
+            String chaveLocal
+    ) {
+        DatabaseExecutor.getExecutor().execute(() -> {
+            if (!temInternet() || chaveLocal == null || chaveLocal.trim().isEmpty()) return;
+            try {
+                sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                        adicionar, idProjeto, tabelaAssociacao, colunaFilho, chaveLocal.trim()
+                );
+            } catch (Exception e) {
+                Log.e(TAG, "Erro em " + tabelaAssociacao + " na Supabase: " + e.getMessage(), e);
+            }
+        });
     }
 
     private void sincronizarProjetoComSupabase() {
@@ -220,7 +266,7 @@ public class ProjetoActivity extends AppCompatActivity {
         carregar();
         sincronizarProjetoComSupabase();
 
-        new SincronizadorSupabase(this).sincronizarTudo((sucesso, detalhe) -> {
+        sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
             if (sucesso && !isFinishing()) {
                 runOnUiThread(this::carregar);
             }
@@ -341,20 +387,53 @@ public class ProjetoActivity extends AppCompatActivity {
 
     private void adicionarItem(boolean concluido) {
         Dialogos.pedirTexto(this, "Novo item", "Descrição", "", TEXTO, texto ->
-                itemRepository.inserir(new Item(idProjeto, texto, concluido),
-                        id -> carregarItens()));
+                itemRepository.inserir(new Item(idProjeto, texto, concluido), id -> {
+                    carregarItens();
+                    DatabaseExecutor.getExecutor().execute(() -> {
+                        if (!temInternet()) return;
+                        try {
+                            sincronizadorSupabase.enviarItemDiretoSupabase(idProjeto, texto, concluido);
+                        } catch (Exception e) {
+                            Log.e(TAG, "Erro ao enviar item na Supabase: " + e.getMessage(), e);
+                        }
+                    });
+                }));
     }
 
     private void ligarTarefa(View v, Item item) {
         ((TextView) v.findViewById(R.id.tvConteudoItem)).setText(item.conteudo);
 
-        v.setOnClickListener(x -> itemRepository.atualizarConcluido(
-                item.idItem, !item.concluido, r -> carregarItens()));
+        v.setOnClickListener(x -> {
+            boolean novoEstado = !item.concluido;
+            itemRepository.atualizarConcluido(item.idItem, novoEstado, r -> {
+                carregarItens();
+                DatabaseExecutor.getExecutor().execute(() -> {
+                    if (!temInternet()) return;
+                    try {
+                        sincronizadorSupabase.atualizarConcluidoItemDiretoSupabase(
+                                idProjeto, item.conteudo, novoEstado
+                        );
+                    } catch (Exception e) {
+                        Log.e(TAG, "Erro ao atualizar concluído na Supabase: " + e.getMessage(), e);
+                    }
+                });
+            });
+        });
 
         v.setOnLongClickListener(x -> {
             Dialogos.confirmar(this, "Eliminar item",
                     "Queres eliminar \"" + item.conteudo + "\"?",
-                    () -> itemRepository.eliminar(item, r -> carregarItens()));
+                    () -> itemRepository.eliminar(item, r -> {
+                        carregarItens();
+                        DatabaseExecutor.getExecutor().execute(() -> {
+                            if (!temInternet()) return;
+                            try {
+                                sincronizadorSupabase.eliminarItemDiretoSupabase(idProjeto, item.conteudo);
+                            } catch (Exception e) {
+                                Log.e(TAG, "Erro ao eliminar item na Supabase: " + e.getMessage(), e);
+                            }
+                        });
+                    }));
             return true;
         });
     }
@@ -364,7 +443,10 @@ public class ProjetoActivity extends AppCompatActivity {
 
         v.setOnLongClickListener(x -> {
             confirmarRemocao("cor", cor.codigoHex, () ->
-                    projetoRepository.removerCor(cor.idCor, idProjeto, r -> carregar()));
+                    projetoRepository.removerCor(cor.idCor, idProjeto, r -> {
+                        carregar();
+                        sincronizarAssociacaoSupabase(false, "cor_projeto", "id_cor", cor.codigoHex);
+                    }));
             return true;
         });
     }

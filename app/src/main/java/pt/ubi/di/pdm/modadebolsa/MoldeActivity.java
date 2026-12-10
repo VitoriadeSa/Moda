@@ -3,6 +3,7 @@ package pt.ubi.di.pdm.modadebolsa;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -11,6 +12,7 @@ import com.google.android.material.snackbar.Snackbar;
 
 import pt.ubi.di.pdm.modadebolsa.data.CategoriaMolde;
 import pt.ubi.di.pdm.modadebolsa.data.Molde;
+import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
 import pt.ubi.di.pdm.modadebolsa.data.repository.RepositoryProvider;
 import pt.ubi.di.pdm.modadebolsa.databinding.ActivityMoldeBinding;
 import pt.ubi.di.pdm.modadebolsa.databinding.ItemCaracteristicaBinding;
@@ -23,16 +25,20 @@ import pt.ubi.di.pdm.modadebolsa.ui.Silhuetas;
 /** Página de um molde: imagem, dificuldade, tamanhos, créditos e exportação do PDF. */
 public class MoldeActivity extends AppCompatActivity {
 
+    private static final String TAG = "MoldeSync";
     public static final String EXTRA_ID_MOLDE = "idMolde";
 
     private ActivityMoldeBinding binding;
     private Molde molde;
+    private SincronizadorSupabase sincronizadorSupabase;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         binding = ActivityMoldeBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+
+        sincronizadorSupabase = new SincronizadorSupabase(this);
 
         binding.btnVoltar.setOnClickListener(v -> finish());
         binding.btnExportar.setOnClickListener(v -> exportarPdf());
@@ -58,10 +64,26 @@ public class MoldeActivity extends AppCompatActivity {
         binding.btnAdicionarProjeto.setOnClickListener(v -> {
             if (molde == null) return;
             SeletorProjeto.mostrar(this, repos.getProjetoRepository(), projeto ->
-                    repos.getProjetoRepository().adicionarMolde(molde.idMolde, projeto.idProjeto, id ->
-                            runOnUiThread(() -> Snackbar.make(binding.getRoot(),
-                                    SeletorProjeto.mensagem(id, projeto, "Molde"),
-                                    Snackbar.LENGTH_LONG).show())));
+                    repos.getProjetoRepository().adicionarMolde(molde.idMolde, projeto.idProjeto, id -> {
+                        runOnUiThread(() -> Snackbar.make(binding.getRoot(),
+                                SeletorProjeto.mensagem(id, projeto, "Molde"),
+                                Snackbar.LENGTH_LONG).show());
+                        DatabaseExecutor.getExecutor().execute(() -> {
+                            if (!sincronizadorSupabase.temInternet()) return;
+                            try {
+                                String chaveMolde = molde.pathDocumentoPDF != null
+                                        ? molde.pathDocumentoPDF.trim()
+                                        : "";
+                                if (!chaveMolde.isEmpty()) {
+                                    sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                                            true, projeto.idProjeto, "molde_projeto", "id_molde", chaveMolde
+                                    );
+                                }
+                            } catch (Exception e) {
+                                Log.e(TAG, "Erro ao associar molde a projeto: " + e.getMessage(), e);
+                            }
+                        });
+                    }));
         });
     }
 
@@ -121,7 +143,7 @@ public class MoldeActivity extends AppCompatActivity {
         if (semImagem) {
             PdfUtil.carregarMiniatura(this, m, 480, bitmap -> {
                 if (isFinishing() || isDestroyed()) return;
-                binding.ivMolde.setBackgroundColor(0xFFF3EEF8);   // para a página branca se destacar
+                binding.ivMolde.setBackgroundColor(0xFFF3EEF8);
                 binding.ivMolde.setImageBitmap(bitmap);
             });
         }

@@ -1,6 +1,7 @@
 package pt.ubi.di.pdm.modadebolsa;
 
 import android.os.Bundle;
+import android.util.Log;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -8,6 +9,7 @@ import com.google.android.material.snackbar.Snackbar;
 
 import pt.ubi.di.pdm.modadebolsa.data.CaracteristicasTecido;
 import pt.ubi.di.pdm.modadebolsa.data.Tecido;
+import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
 import pt.ubi.di.pdm.modadebolsa.data.repository.RepositoryProvider;
 import pt.ubi.di.pdm.modadebolsa.databinding.ActivityTecidoBinding;
 import pt.ubi.di.pdm.modadebolsa.databinding.ItemCaracteristicaBinding;
@@ -18,9 +20,11 @@ import pt.ubi.di.pdm.modadebolsa.ui.SeletorProjeto;
 /** Página de detalhe de um tecido: imagem, nome e ficha de características. */
 public class TecidoActivity extends AppCompatActivity {
 
+    private static final String TAG = "TecidoSync";
     public static final String EXTRA_ID_TECIDO = "idTecido";
-    private Tecido tecido;
 
+    private Tecido tecido;
+    private SincronizadorSupabase sincronizadorSupabase;
     private ActivityTecidoBinding binding;
 
     @Override
@@ -28,6 +32,8 @@ public class TecidoActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityTecidoBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+
+        sincronizadorSupabase = new SincronizadorSupabase(this);
 
         binding.btnVoltar.setOnClickListener(v -> finish());
 
@@ -53,10 +59,24 @@ public class TecidoActivity extends AppCompatActivity {
         binding.btnAdicionarProjeto.setOnClickListener(v -> {
             if (tecido == null) return;
             SeletorProjeto.mostrar(this, repos.getProjetoRepository(), projeto ->
-                    repos.getProjetoRepository().adicionarTecido(tecido.idTecido, projeto.idProjeto, id ->
-                            runOnUiThread(() -> Snackbar.make(binding.getRoot(),
-                                    SeletorProjeto.mensagem(id, projeto, "Tecido"),
-                                    Snackbar.LENGTH_LONG).show())));
+                    repos.getProjetoRepository().adicionarTecido(tecido.idTecido, projeto.idProjeto, id -> {
+                        runOnUiThread(() -> Snackbar.make(binding.getRoot(),
+                                SeletorProjeto.mensagem(id, projeto, "Tecido"),
+                                Snackbar.LENGTH_LONG).show());
+                        DatabaseExecutor.getExecutor().execute(() -> {
+                            if (!sincronizadorSupabase.temInternet()) return;
+                            try {
+                                String chaveTecido = tecido.nome != null ? tecido.nome.trim() : "";
+                                if (!chaveTecido.isEmpty()) {
+                                    sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                                            true, projeto.idProjeto, "tecido_projeto", "id_tecido", chaveTecido
+                                    );
+                                }
+                            } catch (Exception e) {
+                                Log.e(TAG, "Erro ao associar tecido a projeto: " + e.getMessage(), e);
+                            }
+                        });
+                    }));
         });
     }
 

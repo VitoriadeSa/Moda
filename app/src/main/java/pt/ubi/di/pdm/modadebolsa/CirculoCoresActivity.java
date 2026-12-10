@@ -5,6 +5,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -23,7 +24,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
@@ -39,13 +39,14 @@ import pt.ubi.di.pdm.modadebolsa.ui.SeletorProjeto;
 
 public class CirculoCoresActivity extends AppCompatActivity {
 
-    // Substitui pelos dados do teu projeto Supabase
-    private static final String SUPABASE_URL = "https://SEU_PROJETO.supabase.co";
-    private static final String SUPABASE_ANON_KEY = "SUA_ANON_KEY";
+    private static final String TAG = "CirculoCoresSync";
+    private static final String SUPABASE_URL = "https://vjqvzvoijendzefjpfbp.supabase.co";
+    private static final String SUPABASE_ANON_KEY = "sb_publishable_TTBDalIlfgb0pzXIq5Bnrw_eXrnQgM6";
 
     private CorRepository corRepository;
     private ProjetoRepository projetoRepository;
     private SessaoManager sessaoManager;
+    private SincronizadorSupabase sincronizadorSupabase;
     private ListaAdapter<Cor> adapterGuardadas;
     private TextView tvCoresGuardadas;
 
@@ -62,6 +63,7 @@ public class CirculoCoresActivity extends AppCompatActivity {
         corRepository = new CorRepository(db.corDao());
         projetoRepository = new ProjetoRepository(db.projetoDao());
         sessaoManager = new SessaoManager(this);
+        sincronizadorSupabase = new SincronizadorSupabase(this);
 
         tvCoresGuardadas = findViewById(R.id.tvCoresGuardadas);
 
@@ -88,7 +90,7 @@ public class CirculoCoresActivity extends AppCompatActivity {
         carregarCores();
         sincronizarCoresComSupabase(false);
 
-        new SincronizadorSupabase(this).sincronizarTudo((sucesso, detalhe) -> {
+        sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
             if (sucesso && !isFinishing()) {
                 runOnUiThread(this::carregarCores);
             }
@@ -278,8 +280,19 @@ public class CirculoCoresActivity extends AppCompatActivity {
 
         v.setOnClickListener(x ->
                 SeletorProjeto.mostrar(this, projetoRepository, projeto ->
-                        projetoRepository.adicionarCor(cor.idCor, projeto.idProjeto, id ->
-                                naUi(() -> toast(SeletorProjeto.mensagem(id, projeto, "Cor"))))));
+                        projetoRepository.adicionarCor(cor.idCor, projeto.idProjeto, id -> {
+                            naUi(() -> toast(SeletorProjeto.mensagem(id, projeto, "Cor")));
+                            DatabaseExecutor.getExecutor().execute(() -> {
+                                if (!temInternet()) return;
+                                try {
+                                    sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                                            true, projeto.idProjeto, "cor_projeto", "id_cor", cor.codigoHex
+                                    );
+                                } catch (Exception e) {
+                                    Log.e(TAG, "Erro ao associar cor a projeto: " + e.getMessage(), e);
+                                }
+                            });
+                        })));
     }
 
     private void toast(String texto) {
