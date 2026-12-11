@@ -91,9 +91,61 @@
         android:textColor="#333333"
         android:textSize="13sp"
         app:layout_constraintTop_toBottomOf="@id/btnGuardarCor"
-        app:layout_constraintBottom_toTopOf="@id/rvCoresGuardadas"
+        app:layout_constraintBottom_toTopOf="@id/barraSelecao"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
+
+    <LinearLayout
+        android:id="@+id/barraSelecao"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone"
+        app:layout_constraintTop_toBottomOf="@id/tvCoresGuardadas"
+        app:layout_constraintBottom_toTopOf="@id/rvCoresGuardadas"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <Button
+            android:id="@+id/btnCancelarSelecao"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:text="Cancelar"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvContagemSelecao"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="0 selecionadas"
+            android:textColor="#333333"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnSelecionarTudo"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:text="Tudo"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnEliminarSelecionadas"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:text="Eliminar"
+            android:textColor="#B3261E"
+            android:textSize="12sp" />
+    </LinearLayout>
 
     <!-- Cores guardadas na BD: lista horizontal -->
     <androidx.recyclerview.widget.RecyclerView
@@ -105,7 +157,7 @@
         android:orientation="horizontal"
         android:paddingHorizontal="16dp"
         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-        app:layout_constraintTop_toBottomOf="@id/tvCoresGuardadas"
+        app:layout_constraintTop_toBottomOf="@id/barraSelecao"
         app:layout_constraintBottom_toTopOf="@id/bottomNav"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />

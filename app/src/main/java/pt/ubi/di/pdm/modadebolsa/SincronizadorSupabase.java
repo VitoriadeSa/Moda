@@ -19,6 +19,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -542,7 +543,7 @@ public class SincronizadorSupabase {
     private void sincronizarCores() throws Exception {
         CorDao dao = db.corDao();
         JSONArray remotos = get("cor", "select=id_cor,nome,codigo_hex,favorito");
-        List<Cor> locais = dao.obterTodas();
+        List<Cor> locais = new ArrayList<>(dao.obterTodas());   // cópia modificável
 
         for (int i = 0; i < remotos.length(); i++) {
             JSONObject obj = remotos.getJSONObject(i);
@@ -562,7 +563,8 @@ public class SincronizadorSupabase {
             if (existente == null) {
                 Cor nova = new Cor(hex, fav);
                 nova.nome = nome;
-                dao.inserir(nova);
+                nova.idCor = (int) dao.inserir(nova);
+                locais.add(nova);                 // evita inserir a mesma cor outra vez
             } else {
                 existente.nome = nome;
                 existente.favorito = fav;

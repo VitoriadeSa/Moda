@@ -1,6 +1,8 @@
 
 package pt.ubi.di.pdm.modadebolsa.data.repository;
 
+import android.net.DnsResolver;
+
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,26 +75,20 @@ public class CorRepository {
         });
     }
 
-    // Obter cores favoritas
-    public void obterFavoritos(OnListaCoresCallback callback) {
+    public void eliminarPorIds(List<Integer> ids, CorRepository.OnUpdateCallback callback) {
         executorService.execute(() -> {
-            List<Cor> lista = corDao.obterFavoritos();
-
-            if (callback != null) {
-                callback.onResult(lista);
-            }
-        });
-    }
-
-    // Atualizar estado de favorito
-    public void atualizarFavorito(int idCor, boolean favorito,
-                                  OnUpdateCallback callback) {
-        executorService.execute(() -> {
-            int resultado = corDao.atualizarFavorito(idCor, favorito);
+            int resultado = corDao.eliminarPorIds(ids);
 
             if (callback != null) {
                 callback.onResult(resultado);
             }
+        });
+    }
+
+    public void eliminarTodas(CorRepository.OnUpdateCallback callback) {
+        DatabaseExecutor.getExecutor().execute(() -> {
+            int n = corDao.eliminarTodas();
+            if (callback != null) callback.onResult(n);
         });
     }
 
@@ -104,6 +100,11 @@ public class CorRepository {
                 callback.onResult(lista);
             }
         });
+    }
+
+    /** SÍNCRONO: chamar apenas a partir do DatabaseExecutor, nunca da main thread. */
+    public List<Cor> obterTodasSync() {
+        return corDao.obterTodas();
     }
 
     // Callbacks

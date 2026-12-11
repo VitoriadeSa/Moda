@@ -7,10 +7,12 @@ import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -20,10 +22,16 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
@@ -53,6 +61,14 @@ public class CirculoCoresActivity extends AppCompatActivity {
     private String hexAtual;
     private ActivityCirculoCoresBinding binding;
 
+    // Modo de seleção
+    private boolean modoSelecao = false;
+    private final Set<Integer> selecionadas = new HashSet<>();
+    private List<Cor> listaAtual = new ArrayList<>();
+
+    // Impede que sincronização e eliminação corram em simultâneo
+    private final AtomicBoolean aSincronizar = new AtomicBoolean(false);
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -79,22 +95,31 @@ public class CirculoCoresActivity extends AppCompatActivity {
 
         findViewById(R.id.btnGuardarCor).setOnClickListener(v -> guardarCor());
 
+        findViewById(R.id.btnCancelarSelecao).setOnClickListener(v -> sairModoSelecao());
+        findViewById(R.id.btnSelecionarTudo).setOnClickListener(v -> selecionarTudo());
+        findViewById(R.id.btnEliminarSelecionadas).setOnClickListener(v -> eliminarSelecionadas());
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (modoSelecao) {
+                    sairModoSelecao();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
+        });
+
         NavegacaoInferior.configurar(this, findViewById(R.id.bottomNav), R.id.nav_cores);
-        carregarCores();
-        sincronizarCoresComSupabase(false);
+        // O carregamento e a sincronização são feitos no onResume (corre a seguir ao onCreate)
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         carregarCores();
-        sincronizarCoresComSupabase(false);
-
-        sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
-            if (sucesso && !isFinishing()) {
-                runOnUiThread(this::carregarCores);
-            }
-        });
+        sincronizarCores();
     }
 
     private void mostrarCor(int cor) {
@@ -102,90 +127,235 @@ public class CirculoCoresActivity extends AppCompatActivity {
         CorUtil.mostrar(findViewById(R.id.layoutCor), hexAtual);
     }
 
-    // Guarda sempre primeiro na BD local; se houver rede, tenta enviar para a Supabase
+    // ------------------------------------------------------------------
+    // Guardar / carregar
+    // ------------------------------------------------------------------
+
+    // Guarda sempre primeiro na BD local; se houver rede, a sincronização envia para a Supabase
     private void guardarCor() {
         String hex = hexAtual;
-
         corRepository.obterPorHex(hex, existente -> {
             if (existente != null) {
                 naUi(() -> toast("Esta cor já está guardada."));
                 return;
             }
-            Cor novaCor = new Cor(hex, false);
-            corRepository.inserir(novaCor, id -> {
+            corRepository.inserir(new Cor(hex, false), id -> {
                 naUi(() -> toast("Cor guardada!"));
                 carregarCores();
-                sincronizarCoresComSupabase(false);
+                sincronizarCores();
             });
         });
     }
 
     private void carregarCores() {
         corRepository.obterTodas(lista -> naUi(() -> {
-            adapterGuardadas.setLista(lista);
-            tvCoresGuardadas.setText(lista == null || lista.isEmpty()
+            listaAtual = lista != null ? lista : new ArrayList<>();
+
+            // Remove da seleção cores que já não existem
+            Set<Integer> ids = new HashSet<>();
+            for (Cor c : listaAtual) ids.add(c.idCor);
+            selecionadas.retainAll(ids);
+
+            adapterGuardadas.setLista(listaAtual);
+            tvCoresGuardadas.setText(listaAtual.isEmpty()
                     ? "Cores guardadas: nenhuma ainda" : "Cores guardadas");
+            atualizarBarra();
         }));
     }
 
-    private void sincronizarCoresComSupabase(boolean avisarSeFalhar) {
+    // ------------------------------------------------------------------
+    // Sincronização
+    // ------------------------------------------------------------------
+
+    private void sincronizarCores() {
+        if (!aSincronizar.compareAndSet(false, true)) return;
         DatabaseExecutor.getExecutor().execute(() -> {
             if (!temInternet()) {
-                if (avisarSeFalhar) {
-                    naUi(() -> toast("Sem rede. A usar dados locais."));
+                aSincronizar.set(false);
+                return;
+            }
+            try {
+                enviarCoresEmFalta();
+            } catch (Exception e) {
+                Log.e(TAG, "Falha ao enviar cores: " + e.getMessage(), e);
+            }
+            // O callback é sempre chamado (sucesso, erro ou sem rede)
+            sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
+                aSincronizar.set(false);
+                if (sucesso) naUi(this::carregarCores);
+            });
+        });
+    }
+
+    // Envia para a Supabase as cores locais que lá não existem (corre no executor)
+    private void enviarCoresEmFalta() throws Exception {
+        JSONArray remotos = getSupabase("cor", "select=codigo_hex");
+        Set<String> hexRemotos = new HashSet<>();
+        for (int i = 0; i < remotos.length(); i++) {
+            String hex = remotos.getJSONObject(i).optString("codigo_hex", "");
+            if (!hex.isEmpty()) hexRemotos.add(hex.toLowerCase(Locale.ROOT));
+        }
+        for (Cor c : corRepository.obterTodasSync()) {
+            if (hexRemotos.contains(c.codigoHex.toLowerCase(Locale.ROOT))) continue;
+            try {
+                JSONObject json = new JSONObject();
+                json.put("codigo_hex", c.codigoHex);
+                json.put("nome", c.nome != null ? c.nome : c.codigoHex);
+                json.put("favorito", c.favorito);
+                sincronizadorSupabase.post("cor", json);
+            } catch (Exception e) {
+                Log.e(TAG, "Falha ao enviar cor " + c.codigoHex + ": " + e.getMessage());
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Ligação de cada item da lista
+    // ------------------------------------------------------------------
+
+    private void ligarCor(View v, Cor cor) {
+        CorUtil.mostrar(v, cor.codigoHex);
+
+        CheckBox cb = v.findViewById(R.id.cbSelecionar);
+        cb.setVisibility(modoSelecao ? View.VISIBLE : View.GONE);
+        cb.setChecked(selecionadas.contains(cor.idCor));
+
+        v.setOnLongClickListener(x -> {
+            if (!modoSelecao) entrarModoSelecao(cor);
+            return true;
+        });
+
+        v.setOnClickListener(x -> {
+            if (modoSelecao) {
+                alternar(cor);
+                return;
+            }
+            SeletorProjeto.mostrar(this, projetoRepository, projeto ->
+                    projetoRepository.adicionarCor(cor.idCor, projeto.idProjeto, id -> {
+                        naUi(() -> toast(SeletorProjeto.mensagem(id, projeto, "Cor")));
+                        DatabaseExecutor.getExecutor().execute(() -> {
+                            if (!temInternet()) return;
+                            try {
+                                sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                                        true, projeto.idProjeto, "cor_projeto", "id_cor", cor.codigoHex);
+                            } catch (Exception e) {
+                                Log.e(TAG, "Erro ao associar cor a projeto: " + e.getMessage(), e);
+                            }
+                        });
+                    }));
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Modo de seleção
+    // ------------------------------------------------------------------
+
+    private void entrarModoSelecao(Cor inicial) {
+        modoSelecao = true;
+        selecionadas.clear();
+        selecionadas.add(inicial.idCor);
+        atualizarModo();
+    }
+
+    private void sairModoSelecao() {
+        modoSelecao = false;
+        selecionadas.clear();
+        atualizarModo();
+    }
+
+    private void alternar(Cor cor) {
+        if (!selecionadas.remove(cor.idCor)) selecionadas.add(cor.idCor);
+        atualizarModo();
+    }
+
+    private void selecionarTudo() {
+        if (selecionadas.size() == listaAtual.size()) {
+            selecionadas.clear();            // já está tudo selecionado: desseleciona
+        } else {
+            for (Cor c : listaAtual) selecionadas.add(c.idCor);
+        }
+        atualizarModo();
+    }
+
+    private void atualizarModo() {
+        adapterGuardadas.setLista(listaAtual);   // força o rebind e atualiza as checkboxes
+        atualizarBarra();
+    }
+
+    private void atualizarBarra() {
+        findViewById(R.id.barraSelecao).setVisibility(modoSelecao ? View.VISIBLE : View.GONE);
+        ((TextView) findViewById(R.id.tvContagemSelecao))
+                .setText(selecionadas.size() + " selecionadas");
+    }
+
+    // ------------------------------------------------------------------
+    // Eliminar (só com rede: Supabase primeiro, depois local)
+    // ------------------------------------------------------------------
+
+    private void eliminarSelecionadas() {
+        if (selecionadas.isEmpty()) {
+            toast("Nenhuma cor selecionada.");
+            return;
+        }
+        List<Cor> escolhidas = new ArrayList<>();
+        for (Cor c : listaAtual) {
+            if (selecionadas.contains(c.idCor)) escolhidas.add(c);
+        }
+        final boolean todas = escolhidas.size() == listaAtual.size();
+
+        Dialogos.confirmar(this, "Eliminar cores",
+                "Queres eliminar " + escolhidas.size() + " cor(es)?",
+                () -> executarEliminacao(escolhidas, todas));
+    }
+
+    private void executarEliminacao(List<Cor> escolhidas, boolean todas) {
+        if (!temInternet()) {
+            toast("Precisas de rede para eliminar cores.");
+            return;
+        }
+        if (!aSincronizar.compareAndSet(false, true)) {
+            toast("A sincronizar... tenta novamente daqui a pouco.");
+            return;
+        }
+
+        DatabaseExecutor.getExecutor().execute(() -> {
+            // 1) Supabase primeiro; guarda só os ids que tiveram sucesso
+            List<Integer> apagadas = new ArrayList<>();
+            for (Cor c : escolhidas) {
+                try {
+                    sincronizadorSupabase.delete("cor",
+                            "codigo_hex=eq." + URLEncoder.encode(c.codigoHex, "UTF-8"));
+                    apagadas.add(c.idCor);
+                } catch (Exception e) {
+                    Log.e(TAG, "Erro ao eliminar cor remota " + c.codigoHex + ": " + e.getMessage(), e);
                 }
+            }
+
+            final int falhadas = escolhidas.size() - apagadas.size();
+            if (apagadas.isEmpty()) {
+                aSincronizar.set(false);
+                naUi(() -> toast("Não foi possível eliminar as cores. Tenta novamente."));
                 return;
             }
 
-            try {
-                corRepository.obterTodas(coresLocais -> {
-                    if (coresLocais == null) return;
-                    for (Cor c : coresLocais) {
-                        try {
-                            JSONObject json = new JSONObject();
-                            json.put("codigo_hex", c.codigoHex);
-                            json.put("nome", c.nome != null ? c.nome : c.codigoHex);
-                            json.put("favorito", c.favorito);
-                            postSupabase("cor", json);
-                        } catch (Exception ignored) {
-                            // Mantém resiliência se um registo já existir ou falhar temporariamente
-                        }
-                    }
+            // 2) Local, via repository, só o que saiu da Supabase
+            CorRepository.OnUpdateCallback depois = r -> {
+                aSincronizar.set(false);
+                naUi(() -> {
+                    toast(falhadas == 0 ? "Cores eliminadas."
+                            : "Eliminadas. " + falhadas + " não foram eliminadas.");
+                    sairModoSelecao();
                 });
-
-                JSONArray remotos = getSupabase("cor", "select=id_cor,nome,codigo_hex,favorito");
-                corRepository.obterTodas(listaAtual -> {
-                    for (int i = 0; i < remotos.length(); i++) {
-                        try {
-                            JSONObject obj = remotos.getJSONObject(i);
-                            String hex = obj.optString("codigo_hex", "");
-                            boolean fav = obj.optBoolean("favorito", false);
-                            if (hex.isEmpty()) continue;
-
-                            boolean jaExiste = false;
-                            if (listaAtual != null) {
-                                for (Cor local : listaAtual) {
-                                    if (hex.equalsIgnoreCase(local.codigoHex)) {
-                                        jaExiste = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            if (!jaExiste) {
-                                corRepository.inserir(new Cor(hex, fav), null);
-                            }
-                        } catch (Exception ignored) {
-                        }
-                    }
-                    carregarCores();
-                });
-            } catch (Exception e) {
-                if (avisarSeFalhar) {
-                    naUi(() -> toast("Falha de rede na sincronização."));
-                }
-            }
+                carregarCores();
+            };
+            if (todas && falhadas == 0) corRepository.eliminarTodas(depois);
+            else corRepository.eliminarPorIds(apagadas, depois);
         });
     }
+
+    // ------------------------------------------------------------------
+    // Utilitários
+    // ------------------------------------------------------------------
 
     private boolean temInternet() {
         ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -206,29 +376,6 @@ public class CirculoCoresActivity extends AppCompatActivity {
             return sessaoManager.obterAccessToken();
         }
         return SUPABASE_ANON_KEY;
-    }
-
-    private void postSupabase(String tabela, JSONObject payload) throws Exception {
-        URL url = new URL(SUPABASE_URL + "/rest/v1/" + tabela);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
-        conn.setRequestMethod("POST");
-        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("Prefer", "return=minimal");
-        conn.setDoOutput(true);
-
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
-        }
-
-        int code = conn.getResponseCode();
-        conn.disconnect();
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code);
-        }
     }
 
     private JSONArray getSupabase(String tabela, String query) throws Exception {
@@ -266,33 +413,6 @@ public class CirculoCoresActivity extends AppCompatActivity {
         if (!isFinishing() && !isDestroyed()) {
             runOnUiThread(acao);
         }
-    }
-
-    private void ligarCor(View v, Cor cor) {
-        CorUtil.mostrar(v, cor.codigoHex);
-
-        v.setOnLongClickListener(x -> {
-            Dialogos.confirmar(this, "Eliminar cor",
-                    "Queres eliminar a cor \"" + cor.codigoHex + "\"?",
-                    () -> corRepository.eliminar(cor, r -> carregarCores()));
-            return true;
-        });
-
-        v.setOnClickListener(x ->
-                SeletorProjeto.mostrar(this, projetoRepository, projeto ->
-                        projetoRepository.adicionarCor(cor.idCor, projeto.idProjeto, id -> {
-                            naUi(() -> toast(SeletorProjeto.mensagem(id, projeto, "Cor")));
-                            DatabaseExecutor.getExecutor().execute(() -> {
-                                if (!temInternet()) return;
-                                try {
-                                    sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
-                                            true, projeto.idProjeto, "cor_projeto", "id_cor", cor.codigoHex
-                                    );
-                                } catch (Exception e) {
-                                    Log.e(TAG, "Erro ao associar cor a projeto: " + e.getMessage(), e);
-                                }
-                            });
-                        })));
     }
 
     private void toast(String texto) {

@@ -30,16 +30,13 @@ public interface CorDao {
     @Delete
     int eliminar(Cor cor);
 
+    @Query("DELETE FROM Cor WHERE idCor IN (:ids)")
+    int eliminarPorIds(List<Integer> ids);
+    @Query("DELETE FROM Cor")
+    int eliminarTodas();
+
     @Query("SELECT * FROM Cor ORDER BY nome ASC")
     List<Cor> obterTodas();
-
-    @Query("SELECT * FROM Cor " +
-            "WHERE favorito = 1 ORDER BY nome ASC")
-    List<Cor> obterFavoritos();
-
-    @Query("UPDATE Cor SET favorito = :favorito " +
-            "WHERE idCor = :idCor")
-    int atualizarFavorito(int idCor, boolean favorito);
 
     @Query("SELECT * FROM Cor ORDER BY idCor DESC LIMIT :limite")
     List<Cor> obterRecentes(int limite);
