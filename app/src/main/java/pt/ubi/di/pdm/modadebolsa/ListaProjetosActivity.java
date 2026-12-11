@@ -8,6 +8,8 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.util.Log;
 import android.view.View;
@@ -51,6 +53,7 @@ import pt.ubi.di.pdm.modadebolsa.ui.ProjetoAdapter;
 public class ListaProjetosActivity extends AppCompatActivity {
 
     private static final String TAG = "ModaConvite";
+    private static final long INTERVALO_SYNC_MS = 4000L;
 
     private static final String SUPABASE_URL = "https://vjqvzvoijendzefjpfbp.supabase.co";
     private static final String SUPABASE_ANON_KEY = "sb_publishable_TTBDalIlfgb0pzXIq5Bnrw_eXrnQgM6";
@@ -66,9 +69,22 @@ public class ListaProjetosActivity extends AppCompatActivity {
     private EquipaRepository equipaRepository;
     private UtilizadorRepository utilizadorRepository;
     private SessaoManager sessaoManager;
-    private SupabaseAuth supabaseAuth;
     private FilaPendentes filaPendentes;
     private SincronizadorSupabase sincronizadorSupabase;
+
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private boolean syncAtivo = false;
+
+    private final Runnable syncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!syncAtivo || isFinishing() || isDestroyed()) {
+                return;
+            }
+            sincronizarProjetosComSupabase();
+            syncHandler.postDelayed(this, INTERVALO_SYNC_MS);
+        }
+    };
 
     private final ListaAdapter<Utilizador> adapterMembros =
             new ListaAdapter<>(R.layout.item_membro, this::ligarMembro);
@@ -98,7 +114,6 @@ public class ListaProjetosActivity extends AppCompatActivity {
         }
 
         sessaoManager = new SessaoManager(this);
-        supabaseAuth = new SupabaseAuth(this);
         filaPendentes = new FilaPendentes(this);
         sincronizadorSupabase = new SincronizadorSupabase(this);
         idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
@@ -148,6 +163,21 @@ public class ListaProjetosActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        syncAtivo = true;
+        syncHandler.removeCallbacks(syncRunnable);
+        syncHandler.postDelayed(syncRunnable, INTERVALO_SYNC_MS);
+    }
+
+    @Override
+    protected void onStop() {
+        syncAtivo = false;
+        syncHandler.removeCallbacks(syncRunnable);
+        super.onStop();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
@@ -156,7 +186,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
         sincronizarProjetosComSupabase();
 
         sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
-            if (sucesso && !isFinishing()) {
+            if (sucesso && !isFinishing() && !isDestroyed()) {
                 runOnUiThread(() -> {
                     carregarProjetos();
                     carregarMembros();
@@ -357,70 +387,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 return;
             }
             try {
-                filaPendentes.processarPendentes(new FilaPendentes.OperacaoSender() {
-                    @Override
-                    public void enviarEquipa(String nome) throws Exception {
-                        enviarEquipaDiretoSupabase(nome);
-                    }
-
-                    @Override
-                    public void editarEquipa(String nomeAntigo, String novoNome) throws Exception {
-                        editarEquipaDiretoSupabase(nomeAntigo, novoNome);
-                    }
-
-                    @Override
-                    public void eliminarEquipa(String nome) throws Exception {
-                        eliminarEquipaDiretoSupabase(nome);
-                    }
-
-                    @Override
-                    public void enviarProjeto(int alvoEquipa, String nome) throws Exception {
-                        enviarProjetoDiretoSupabase(alvoEquipa, nome);
-                    }
-
-                    @Override
-                    public void editarProjeto(int alvoEquipa, String nomeAntigo, String novoNome) throws Exception {
-                        editarProjetoDiretoSupabase(alvoEquipa, nomeAntigo, novoNome);
-                    }
-
-                    @Override
-                    public void eliminarProjeto(int alvoEquipa, String nome) throws Exception {
-                        eliminarProjetoDiretoSupabase(alvoEquipa, nome);
-                    }
-
-                    @Override
-                    public void enviarItem(int idProjeto, String conteudo, boolean concluido) throws Exception {
-                        sincronizadorSupabase.enviarItemDiretoSupabase(idProjeto, conteudo, concluido);
-                    }
-
-                    @Override
-                    public void editarItem(int idProjeto, String conteudoAntigo, String novoConteudo) throws Exception {
-                        sincronizadorSupabase.editarItemDiretoSupabase(idProjeto, conteudoAntigo, novoConteudo);
-                    }
-
-                    @Override
-                    public void atualizarConcluidoItem(int idProjeto, String conteudo, boolean concluido) throws Exception {
-                        sincronizadorSupabase.atualizarConcluidoItemDiretoSupabase(idProjeto, conteudo, concluido);
-                    }
-
-                    @Override
-                    public void eliminarItem(int idProjeto, String conteudo) throws Exception {
-                        sincronizadorSupabase.eliminarItemDiretoSupabase(idProjeto, conteudo);
-                    }
-
-                    @Override
-                    public void alterarAssociacao(
-                            boolean adicionar,
-                            int idProjeto,
-                            String tabelaAssociacao,
-                            String colunaFilho,
-                            String chaveLocal
-                    ) throws Exception {
-                        sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
-                                adicionar, idProjeto, tabelaAssociacao, colunaFilho, chaveLocal
-                        );
-                    }
-                });
+                filaPendentes.processarPendentes(sincronizadorSupabase.criarOperacaoSender());
 
                 JSONArray remotos = getSupabase(
                         "projeto",
@@ -476,14 +443,6 @@ public class ListaProjetosActivity extends AppCompatActivity {
     }
 
     private String obterTokenAuth() {
-        if (supabaseAuth != null && supabaseAuth.getAccessToken() != null
-                && !supabaseAuth.getAccessToken().isEmpty()) {
-            return supabaseAuth.getAccessToken();
-        }
-        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
-                && !sessaoManager.obterAccessToken().isEmpty()) {
-            return sessaoManager.obterAccessToken();
-        }
         return SUPABASE_ANON_KEY;
     }
 

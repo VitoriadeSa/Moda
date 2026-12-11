@@ -7,6 +7,8 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.util.Log;
 import android.view.View;
@@ -16,8 +18,12 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -28,6 +34,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
@@ -52,6 +59,7 @@ import pt.ubi.di.pdm.modadebolsa.ui.Silhuetas;
 public class ProjetoActivity extends AppCompatActivity {
 
     private static final String TAG = "ProjetoActivitySync";
+    private static final long INTERVALO_SYNC_MS = 4000L;
 
     public static final String EXTRA_ID_PROJETO = "idProjeto";
     public static final String EXTRA_NOME_PROJETO = "nomeProjeto";
@@ -66,14 +74,29 @@ public class ProjetoActivity extends AppCompatActivity {
     private int idProjeto;
     private int idUtilizadorAtivo;
     private volatile Projeto projeto;
+    private volatile String nomeAnteriorRemoto = "";
 
     private AppDatabase db;
     private ProjetoRepository projetoRepository;
     private ItemRepository itemRepository;
     private SessaoManager sessaoManager;
-    private SupabaseAuth supabaseAuth;
     private SincronizadorSupabase sincronizadorSupabase;
+    private FilaPendentes filaPendentes;
     private PermissaoNotificacoes permissaoNotificacoes;
+
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private boolean syncAtivo = false;
+
+    private final Runnable syncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!syncAtivo || isFinishing() || isDestroyed()) {
+                return;
+            }
+            executarCicloSincronizacao();
+            syncHandler.postDelayed(this, INTERVALO_SYNC_MS);
+        }
+    };
 
     private final ListaAdapter<Item> adapterPorFazer =
             new ListaAdapter<>(R.layout.item_tarefa, this::ligarTarefa);
@@ -101,11 +124,14 @@ public class ProjetoActivity extends AppCompatActivity {
         }
 
         sessaoManager = new SessaoManager(this);
-        supabaseAuth = new SupabaseAuth(this);
         sincronizadorSupabase = new SincronizadorSupabase(this);
+        filaPendentes = new FilaPendentes(this);
         idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
 
         nomeProjeto = getIntent().getStringExtra(EXTRA_NOME_PROJETO);
+        if (nomeProjeto != null) {
+            nomeAnteriorRemoto = nomeProjeto.trim();
+        }
         binding.tvTitulo.setText(nomeProjeto != null && !nomeProjeto.isEmpty() ? nomeProjeto : "Projeto");
 
         db = AppDatabase.getInstance(this);
@@ -147,6 +173,38 @@ public class ProjetoActivity extends AppCompatActivity {
         binding.btnTestarNotificacao.setOnClickListener(v -> testarNotificacao());
     }
 
+    @Override
+    protected void onStart() {
+        super.onStart();
+        syncAtivo = true;
+        syncHandler.removeCallbacks(syncRunnable);
+        syncHandler.postDelayed(syncRunnable, INTERVALO_SYNC_MS);
+    }
+
+    @Override
+    protected void onStop() {
+        syncAtivo = false;
+        syncHandler.removeCallbacks(syncRunnable);
+        super.onStop();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
+        carregar();
+        executarCicloSincronizacao();
+    }
+
+    private void executarCicloSincronizacao() {
+        sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
+            sincronizarProjetoComSupabase();
+            if (sucesso && !isFinishing() && !isDestroyed()) {
+                runOnUiThread(this::carregar);
+            }
+        });
+    }
+
     private void removerAssociacaoMoldeSupabase(int idMolde) {
         DatabaseExecutor.getExecutor().execute(() -> {
             if (!temInternet()) return;
@@ -185,20 +243,71 @@ public class ProjetoActivity extends AppCompatActivity {
         DatabaseExecutor.getExecutor().execute(() -> {
             if (!temInternet() || projeto == null) return;
             try {
-                JSONObject jsonProjeto = new JSONObject();
-                jsonProjeto.put("nome", projeto.nome);
-                if (projeto.idEquipa > 0) {
-                    jsonProjeto.put("id_equipa", projeto.idEquipa);
-                }
+                String nomeAtual = (projeto.nome != null && !projeto.nome.trim().isEmpty())
+                        ? projeto.nome.trim()
+                        : (nomeProjeto != null ? nomeProjeto.trim() : "");
+                if (nomeAtual.isEmpty()) return;
+
+                String dataIso = null;
                 if (projeto.dataEntrega > 0) {
-                    String dataIso = new SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                            .format(new Date(projeto.dataEntrega));
-                    jsonProjeto.put("data_entrega", dataIso);
+                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+                    sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                    dataIso = sdf.format(new Date(projeto.dataEntrega));
                 }
-                postSupabase("projeto", jsonProjeto);
-            } catch (Exception ignored) {
+
+                int idRemoto = encontrarIdProjetoRemoto(nomeAtual, nomeAnteriorRemoto, projeto.idProjeto);
+
+                if (idRemoto > 0) {
+                    JSONObject patchBody = new JSONObject();
+                    patchBody.put("nome", nomeAtual);
+                    if (dataIso != null) {
+                        patchBody.put("data_entrega", dataIso);
+                    }
+                    patchSupabase("projeto", "id_projeto=eq." + idRemoto, patchBody);
+                    nomeAnteriorRemoto = nomeAtual;
+                } else {
+                    JSONObject jsonProjeto = new JSONObject();
+                    jsonProjeto.put("nome", nomeAtual);
+                    if (projeto.idEquipa > 0) {
+                        jsonProjeto.put("id_equipa", projeto.idEquipa);
+                    }
+                    if (dataIso != null) {
+                        jsonProjeto.put("data_entrega", dataIso);
+                    }
+                    postSupabase("projeto", jsonProjeto);
+                    nomeAnteriorRemoto = nomeAtual;
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Falha ao gravar projeto na Supabase: " + e.getMessage(), e);
             }
         });
+    }
+
+    private int encontrarIdProjetoRemoto(String nomeAtual, String nomeAntigo, int idLocal) throws Exception {
+        JSONArray todos = getSupabase("projeto", "select=id_projeto,nome");
+        for (int i = 0; i < todos.length(); i++) {
+            JSONObject obj = todos.getJSONObject(i);
+            String nomeRemoto = obj.optString("nome", "").trim();
+            if (!nomeAtual.isEmpty() && nomeAtual.equalsIgnoreCase(nomeRemoto)) {
+                return obj.optInt("id_projeto", -1);
+            }
+        }
+        if (nomeAntigo != null && !nomeAntigo.trim().isEmpty()) {
+            for (int i = 0; i < todos.length(); i++) {
+                JSONObject obj = todos.getJSONObject(i);
+                String nomeRemoto = obj.optString("nome", "").trim();
+                if (nomeAntigo.trim().equalsIgnoreCase(nomeRemoto)) {
+                    return obj.optInt("id_projeto", -1);
+                }
+            }
+        }
+        for (int i = 0; i < todos.length(); i++) {
+            JSONObject obj = todos.getJSONObject(i);
+            if (obj.optInt("id_projeto", -1) == idLocal) {
+                return idLocal;
+            }
+        }
+        return -1;
     }
 
     private boolean temInternet() {
@@ -215,38 +324,60 @@ public class ProjetoActivity extends AppCompatActivity {
     }
 
     private String obterTokenAuth() {
-        if (supabaseAuth != null && supabaseAuth.getAccessToken() != null
-                && !supabaseAuth.getAccessToken().isEmpty()) {
-            return supabaseAuth.getAccessToken();
-        }
-        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
-                && !sessaoManager.obterAccessToken().isEmpty()) {
-            return sessaoManager.obterAccessToken();
-        }
         return SUPABASE_ANON_KEY;
     }
 
+    private JSONArray getSupabase(String tabela, String query) throws Exception {
+        String endpoint = SUPABASE_URL + "/rest/v1/" + tabela
+                + (query != null && !query.isEmpty() ? "?" + query : "");
+        return new JSONArray(executarRequisicao("GET", endpoint, null, obterTokenAuth()));
+    }
+
     private void postSupabase(String tabela, JSONObject payload) throws Exception {
-        URL url = new URL(SUPABASE_URL + "/rest/v1/" + tabela);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        String endpoint = SUPABASE_URL + "/rest/v1/" + tabela;
+        executarRequisicao("POST", endpoint, payload.toString(), obterTokenAuth());
+    }
+
+    private void patchSupabase(String tabela, String query, JSONObject payload) throws Exception {
+        String endpoint = SUPABASE_URL + "/rest/v1/" + tabela
+                + (query != null && !query.isEmpty() ? "?" + query : "");
+        executarRequisicao("PATCH", endpoint, payload.toString(), obterTokenAuth());
+    }
+
+    private String executarRequisicao(String metodo, String endpoint, String bodyJson, String bearer) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(8000);
-        conn.setRequestMethod("POST");
+        conn.setRequestMethod(metodo);
         conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("Prefer", "return=minimal");
-        conn.setDoOutput(true);
-
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+        conn.setRequestProperty("Authorization", "Bearer " + bearer);
+        conn.setRequestProperty("Accept", "application/json");
+        if (bodyJson != null) {
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Prefer", "return=minimal");
+            conn.setDoOutput(true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(bodyJson.getBytes(StandardCharsets.UTF_8));
+            }
         }
 
         int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (is != null) {
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                String linha;
+                while ((linha = br.readLine()) != null) {
+                    sb.append(linha);
+                }
+            }
+        }
         conn.disconnect();
         if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code);
+            throw new Exception("HTTP " + code + " (" + metodo + " " + endpoint + "): " + sb);
         }
+        return sb.toString();
     }
 
     private void testarNotificacao() {
@@ -259,20 +390,6 @@ public class ProjetoActivity extends AppCompatActivity {
         Toast.makeText(this, "Notificação enviada!", Toast.LENGTH_SHORT).show();
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
-        carregar();
-        sincronizarProjetoComSupabase();
-
-        sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
-            if (sucesso && !isFinishing()) {
-                runOnUiThread(this::carregar);
-            }
-        });
-    }
-
     private void carregar() {
         projetoRepository.obterPorId(idProjeto, p -> {
             if (p == null) {
@@ -280,6 +397,9 @@ public class ProjetoActivity extends AppCompatActivity {
                 return;
             }
             projeto = p;
+            if (nomeAnteriorRemoto.isEmpty() && p.nome != null) {
+                nomeAnteriorRemoto = p.nome.trim();
+            }
             naUi(this::mostrarCabecalho);
 
             carregarItens();
@@ -390,11 +510,15 @@ public class ProjetoActivity extends AppCompatActivity {
                 itemRepository.inserir(new Item(idProjeto, texto, concluido), id -> {
                     carregarItens();
                     DatabaseExecutor.getExecutor().execute(() -> {
-                        if (!temInternet()) return;
+                        if (!temInternet()) {
+                            filaPendentes.adicionarItemPendente(idProjeto, texto, concluido);
+                            return;
+                        }
                         try {
                             sincronizadorSupabase.enviarItemDiretoSupabase(idProjeto, texto, concluido);
                         } catch (Exception e) {
-                            Log.e(TAG, "Erro ao enviar item na Supabase: " + e.getMessage(), e);
+                            Log.e(TAG, "Erro ao enviar item na Supabase; a enfileirar: " + e.getMessage(), e);
+                            filaPendentes.adicionarItemPendente(idProjeto, texto, concluido);
                         }
                     });
                 }));
@@ -408,13 +532,17 @@ public class ProjetoActivity extends AppCompatActivity {
             itemRepository.atualizarConcluido(item.idItem, novoEstado, r -> {
                 carregarItens();
                 DatabaseExecutor.getExecutor().execute(() -> {
-                    if (!temInternet()) return;
+                    if (!temInternet()) {
+                        filaPendentes.adicionarConcluidoItemPendente(idProjeto, item.conteudo, novoEstado);
+                        return;
+                    }
                     try {
                         sincronizadorSupabase.atualizarConcluidoItemDiretoSupabase(
                                 idProjeto, item.conteudo, novoEstado
                         );
                     } catch (Exception e) {
-                        Log.e(TAG, "Erro ao atualizar concluído na Supabase: " + e.getMessage(), e);
+                        Log.e(TAG, "Erro ao atualizar concluído na Supabase; a enfileirar: " + e.getMessage(), e);
+                        filaPendentes.adicionarConcluidoItemPendente(idProjeto, item.conteudo, novoEstado);
                     }
                 });
             });
@@ -426,11 +554,15 @@ public class ProjetoActivity extends AppCompatActivity {
                     () -> itemRepository.eliminar(item, r -> {
                         carregarItens();
                         DatabaseExecutor.getExecutor().execute(() -> {
-                            if (!temInternet()) return;
+                            if (!temInternet()) {
+                                filaPendentes.adicionarEliminarItemPendente(idProjeto, item.conteudo);
+                                return;
+                            }
                             try {
                                 sincronizadorSupabase.eliminarItemDiretoSupabase(idProjeto, item.conteudo);
                             } catch (Exception e) {
-                                Log.e(TAG, "Erro ao eliminar item na Supabase: " + e.getMessage(), e);
+                                Log.e(TAG, "Erro ao eliminar item na Supabase; a enfileirar: " + e.getMessage(), e);
+                                filaPendentes.adicionarEliminarItemPendente(idProjeto, item.conteudo);
                             }
                         });
                     }));
