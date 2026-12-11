@@ -1,6 +1,7 @@
 package pt.ubi.di.pdm.modadebolsa;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -29,12 +30,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+<<<<<<< HEAD
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+=======
+import java.util.Set;
+>>>>>>> 6658b57 (Mais Cocreção de erros)
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
+import pt.ubi.di.pdm.modadebolsa.data.Projeto;
 import pt.ubi.di.pdm.modadebolsa.data.repository.CorRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
 import pt.ubi.di.pdm.modadebolsa.data.repository.ProjetoRepository;
@@ -48,13 +54,17 @@ import pt.ubi.di.pdm.modadebolsa.ui.SeletorProjeto;
 public class CirculoCoresActivity extends AppCompatActivity {
 
     private static final String TAG = "CirculoCoresSync";
+    private static final String PREFS_CORES = "circulo_cores_prefs";
+    private static final String KEY_OCULTAS_RODA = "cores_ocultas_roda";
     private static final String SUPABASE_URL = "https://vjqvzvoijendzefjpfbp.supabase.co";
     private static final String SUPABASE_ANON_KEY = "sb_publishable_TTBDalIlfgb0pzXIq5Bnrw_eXrnQgM6";
 
+    private AppDatabase db;
     private CorRepository corRepository;
     private ProjetoRepository projetoRepository;
     private SessaoManager sessaoManager;
     private SincronizadorSupabase sincronizadorSupabase;
+    private SharedPreferences prefsCores;
     private ListaAdapter<Cor> adapterGuardadas;
     private TextView tvCoresGuardadas;
 
@@ -75,11 +85,12 @@ public class CirculoCoresActivity extends AppCompatActivity {
         binding = ActivityCirculoCoresBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
-        AppDatabase db = AppDatabase.getInstance(this);
+        db = AppDatabase.getInstance(this);
         corRepository = new CorRepository(db.corDao());
         projetoRepository = new ProjetoRepository(db.projetoDao());
         sessaoManager = new SessaoManager(this);
         sincronizadorSupabase = new SincronizadorSupabase(this);
+        prefsCores = getSharedPreferences(PREFS_CORES, MODE_PRIVATE);
 
         tvCoresGuardadas = findViewById(R.id.tvCoresGuardadas);
 
@@ -119,7 +130,45 @@ public class CirculoCoresActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         carregarCores();
+<<<<<<< HEAD
         sincronizarCores();
+=======
+        sincronizarCoresComSupabase(false);
+
+        sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
+            if (sucesso && !isFinishing() && !isDestroyed()) {
+                runOnUiThread(this::carregarCores);
+            }
+        });
+>>>>>>> 6658b57 (Mais Cocreção de erros)
+    }
+
+    private Set<String> obterOcultasRoda() {
+        Set<String> raw = prefsCores.getStringSet(KEY_OCULTAS_RODA, null);
+        Set<String> normalizadas = new HashSet<>();
+        if (raw != null) {
+            for (String s : raw) {
+                if (s != null && !s.trim().isEmpty()) {
+                    normalizadas.add(s.trim().toUpperCase());
+                }
+            }
+        }
+        return normalizadas;
+    }
+
+    private void ocultarCorNaRoda(String hex) {
+        if (hex == null || hex.trim().isEmpty()) return;
+        Set<String> atuais = obterOcultasRoda();
+        atuais.add(hex.trim().toUpperCase());
+        prefsCores.edit().putStringSet(KEY_OCULTAS_RODA, atuais).apply();
+    }
+
+    private void mostrarCorNaRodaSeOculta(String hex) {
+        if (hex == null || hex.trim().isEmpty()) return;
+        Set<String> atuais = obterOcultasRoda();
+        if (atuais.remove(hex.trim().toUpperCase())) {
+            prefsCores.edit().putStringSet(KEY_OCULTAS_RODA, atuais).apply();
+        }
     }
 
     private void mostrarCor(int cor) {
@@ -127,6 +176,7 @@ public class CirculoCoresActivity extends AppCompatActivity {
         CorUtil.mostrar(findViewById(R.id.layoutCor), hexAtual);
     }
 
+<<<<<<< HEAD
     // ------------------------------------------------------------------
     // Guardar / carregar
     // ------------------------------------------------------------------
@@ -134,9 +184,18 @@ public class CirculoCoresActivity extends AppCompatActivity {
     // Guarda sempre primeiro na BD local; se houver rede, a sincronização envia para a Supabase
     private void guardarCor() {
         String hex = hexAtual;
+=======
+    private void guardarCor() {
+        String hex = hexAtual;
+        mostrarCorNaRodaSeOculta(hex);
+
+>>>>>>> 6658b57 (Mais Cocreção de erros)
         corRepository.obterPorHex(hex, existente -> {
             if (existente != null) {
-                naUi(() -> toast("Esta cor já está guardada."));
+                naUi(() -> {
+                    carregarCores();
+                    toast("Esta cor já está guardada.");
+                });
                 return;
             }
             corRepository.inserir(new Cor(hex, false), id -> {
@@ -148,7 +207,9 @@ public class CirculoCoresActivity extends AppCompatActivity {
     }
 
     private void carregarCores() {
+        Set<String> ocultas = obterOcultasRoda();
         corRepository.obterTodas(lista -> naUi(() -> {
+<<<<<<< HEAD
             listaAtual = lista != null ? lista : new ArrayList<>();
 
             // Remove da seleção cores que já não existem
@@ -158,6 +219,19 @@ public class CirculoCoresActivity extends AppCompatActivity {
 
             adapterGuardadas.setLista(listaAtual);
             tvCoresGuardadas.setText(listaAtual.isEmpty()
+=======
+            List<Cor> visiveis = new ArrayList<>();
+            if (lista != null) {
+                for (Cor c : lista) {
+                    String hex = c.codigoHex != null ? c.codigoHex.trim().toUpperCase() : "";
+                    if (!hex.isEmpty() && !ocultas.contains(hex)) {
+                        visiveis.add(c);
+                    }
+                }
+            }
+            adapterGuardadas.setLista(visiveis);
+            tvCoresGuardadas.setText(visiveis.isEmpty()
+>>>>>>> 6658b57 (Mais Cocreção de erros)
                     ? "Cores guardadas: nenhuma ainda" : "Cores guardadas");
             atualizarBarra();
         }));
@@ -338,6 +412,7 @@ public class CirculoCoresActivity extends AppCompatActivity {
                 return;
             }
 
+<<<<<<< HEAD
             // 2) Local, via repository, só o que saiu da Supabase
             CorRepository.OnUpdateCallback depois = r -> {
                 aSincronizar.set(false);
@@ -345,6 +420,21 @@ public class CirculoCoresActivity extends AppCompatActivity {
                     toast(falhadas == 0 ? "Cores eliminadas."
                             : "Eliminadas. " + falhadas + " não foram eliminadas.");
                     sairModoSelecao();
+=======
+            try {
+                corRepository.obterTodas(coresLocais -> {
+                    if (coresLocais == null) return;
+                    for (Cor c : coresLocais) {
+                        try {
+                            JSONObject json = new JSONObject();
+                            json.put("codigo_hex", c.codigoHex);
+                            json.put("nome", c.nome != null ? c.nome : c.codigoHex);
+                            json.put("favorito", c.favorito);
+                            postSupabase("cor", json);
+                        } catch (Exception ignored) {
+                        }
+                    }
+>>>>>>> 6658b57 (Mais Cocreção de erros)
                 });
                 carregarCores();
             };
@@ -371,10 +461,6 @@ public class CirculoCoresActivity extends AppCompatActivity {
     }
 
     private String obterTokenAuth() {
-        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
-                && !sessaoManager.obterAccessToken().isEmpty()) {
-            return sessaoManager.obterAccessToken();
-        }
         return SUPABASE_ANON_KEY;
     }
 
@@ -415,6 +501,60 @@ public class CirculoCoresActivity extends AppCompatActivity {
         }
     }
 
+<<<<<<< HEAD
+=======
+    private void ligarCor(View v, Cor cor) {
+        CorUtil.mostrar(v, cor.codigoHex);
+
+        // Remove apenas da roda/paleta sem apagar a cor dos projetos onde já está associada
+        v.setOnLongClickListener(x -> {
+            Dialogos.confirmar(this, "Eliminar cor",
+                    "Queres remover a cor \"" + cor.codigoHex + "\" da roda?",
+                    () -> DatabaseExecutor.getExecutor().execute(() -> {
+                        boolean associadaAProjeto = false;
+                        List<Projeto> projetos = db.projetoDao().obterTodos();
+                        if (projetos != null) {
+                            for (Projeto p : projetos) {
+                                List<Cor> coresProj = db.projetoDao().obterCores(p.idProjeto);
+                                if (coresProj != null) {
+                                    for (Cor cp : coresProj) {
+                                        if (cp.idCor == cor.idCor || (cp.codigoHex != null && cp.codigoHex.equalsIgnoreCase(cor.codigoHex))) {
+                                            associadaAProjeto = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (associadaAProjeto) break;
+                            }
+                        }
+
+                        ocultarCorNaRoda(cor.codigoHex);
+                        if (!associadaAProjeto) {
+                            corRepository.eliminar(cor, null);
+                        }
+                        carregarCores();
+                    }));
+            return true;
+        });
+
+        v.setOnClickListener(x ->
+                SeletorProjeto.mostrar(this, projetoRepository, projeto ->
+                        projetoRepository.adicionarCor(cor.idCor, projeto.idProjeto, id -> {
+                            naUi(() -> toast(SeletorProjeto.mensagem(id, projeto, "Cor")));
+                            DatabaseExecutor.getExecutor().execute(() -> {
+                                if (!temInternet()) return;
+                                try {
+                                    sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                                            true, projeto.idProjeto, "cor_projeto", "id_cor", cor.codigoHex
+                                    );
+                                } catch (Exception e) {
+                                    Log.e(TAG, "Erro ao associar cor a projeto: " + e.getMessage(), e);
+                                }
+                            });
+                        })));
+    }
+
+>>>>>>> 6658b57 (Mais Cocreção de erros)
     private void toast(String texto) {
         Toast.makeText(this, texto, Toast.LENGTH_SHORT).show();
     }

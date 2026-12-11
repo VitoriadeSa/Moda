@@ -207,12 +207,19 @@ public class ProjetoActivity extends AppCompatActivity {
 
     private void removerAssociacaoMoldeSupabase(int idMolde) {
         DatabaseExecutor.getExecutor().execute(() -> {
-            if (!temInternet()) return;
+            if (db == null) return;
             try {
                 Molde m = db.moldeDao().obterPorId(idMolde);
                 if (m != null && m.pathDocumentoPDF != null && !m.pathDocumentoPDF.trim().isEmpty()) {
+                    String chave = m.pathDocumentoPDF.trim();
+                    if (!temInternet()) {
+                        filaPendentes.adicionarAssociacaoPendente(
+                                false, idProjeto, "molde_projeto", "id_molde", chave
+                        );
+                        return;
+                    }
                     sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
-                            false, idProjeto, "molde_projeto", "id_molde", m.pathDocumentoPDF.trim()
+                            false, idProjeto, "molde_projeto", "id_molde", chave
                     );
                 }
             } catch (Exception e) {
@@ -228,13 +235,23 @@ public class ProjetoActivity extends AppCompatActivity {
             String chaveLocal
     ) {
         DatabaseExecutor.getExecutor().execute(() -> {
-            if (!temInternet() || chaveLocal == null || chaveLocal.trim().isEmpty()) return;
+            if (chaveLocal == null || chaveLocal.trim().isEmpty()) return;
+            String chave = chaveLocal.trim();
+            if (!temInternet()) {
+                filaPendentes.adicionarAssociacaoPendente(
+                        adicionar, idProjeto, tabelaAssociacao, colunaFilho, chave
+                );
+                return;
+            }
             try {
                 sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
-                        adicionar, idProjeto, tabelaAssociacao, colunaFilho, chaveLocal.trim()
+                        adicionar, idProjeto, tabelaAssociacao, colunaFilho, chave
                 );
             } catch (Exception e) {
-                Log.e(TAG, "Erro em " + tabelaAssociacao + " na Supabase: " + e.getMessage(), e);
+                Log.e(TAG, "Erro em " + tabelaAssociacao + " na Supabase; a enfileirar: " + e.getMessage(), e);
+                filaPendentes.adicionarAssociacaoPendente(
+                        adicionar, idProjeto, tabelaAssociacao, colunaFilho, chave
+                );
             }
         });
     }

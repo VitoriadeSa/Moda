@@ -7,6 +7,8 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.util.Log;
 import android.view.View;
@@ -43,6 +45,7 @@ import pt.ubi.di.pdm.modadebolsa.ui.NavegacaoInferior;
 public class ColaboracaoActivity extends AppCompatActivity {
 
     private static final String TAG = "ModaConvite";
+    private static final long INTERVALO_SYNC_MS = 4000L;
 
     private static final String SUPABASE_URL = "https://vjqvzvoijendzefjpfbp.supabase.co";
     private static final String SUPABASE_ANON_KEY = "sb_publishable_TTBDalIlfgb0pzXIq5Bnrw_eXrnQgM6";
@@ -59,6 +62,20 @@ public class ColaboracaoActivity extends AppCompatActivity {
     private SincronizadorSupabase sincronizadorSupabase;
     private EquipaAdapter adapter;
     private int idUtilizador;
+
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private boolean syncAtivo = false;
+
+    private final Runnable syncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!syncAtivo || isFinishing() || isDestroyed()) {
+                return;
+            }
+            sincronizarEquipasComSupabase();
+            syncHandler.postDelayed(this, INTERVALO_SYNC_MS);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -117,6 +134,21 @@ public class ColaboracaoActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        syncAtivo = true;
+        syncHandler.removeCallbacks(syncRunnable);
+        syncHandler.postDelayed(syncRunnable, INTERVALO_SYNC_MS);
+    }
+
+    @Override
+    protected void onStop() {
+        syncAtivo = false;
+        syncHandler.removeCallbacks(syncRunnable);
+        super.onStop();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         idUtilizador = sessaoManager.obterUtilizadorAtivo();
@@ -124,7 +156,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
         sincronizarEquipasComSupabase();
 
         sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
-            if (sucesso && !isFinishing()) {
+            if (sucesso && !isFinishing() && !isDestroyed()) {
                 runOnUiThread(this::carregarEquipas);
             }
         });
@@ -167,6 +199,15 @@ public class ColaboracaoActivity extends AppCompatActivity {
                 ? nomeParam.trim()
                 : "Equipa #" + idEquipaConvite;
 
+        new AlertDialog.Builder(this)
+                .setTitle("Convite de equipa")
+                .setMessage("Foste convidado para a equipa \"" + nomeEquipaConvite + "\". Queres aceitar o convite?")
+                .setPositiveButton("Aceitar convite", (dialog, which) -> executarAceitacaoConvite(idEquipaConvite, nomeEquipaConvite))
+                .setNegativeButton("Recusar", null)
+                .show();
+    }
+
+    private void executarAceitacaoConvite(int idEquipaConvite, String nomeEquipaConvite) {
         String token = obterBearerTokenValido();
 
         if (token == null || token.trim().isEmpty()) {
@@ -220,21 +261,36 @@ public class ColaboracaoActivity extends AppCompatActivity {
                     }
                 }
 
-                if (idUtilizador != -1) {
-                    equipaRepository.adicionarMembro(idUtilizador, idEquipaConvite, null);
-                }
-
-                runOnUiThread(() -> {
-                    Toast.makeText(
-                            this,
-                            "Entraste na equipa \"" + nomeEquipaConvite + "\"!",
-                            Toast.LENGTH_SHORT
-                    ).show();
-                    carregarEquipas();
-                    Intent abreProjetos = new Intent(this, ListaProjetosActivity.class);
-                    abreProjetos.putExtra(EXTRA_ID_EQUIPA, idEquipaConvite);
-                    abreProjetos.putExtra(EXTRA_NOME_EQUIPA, nomeEquipaConvite);
-                    startActivity(abreProjetos);
+                equipaRepository.obterTodas(todasLocais -> {
+                    int idLocalAlvo = -1;
+                    if (todasLocais != null) {
+                        for (Equipa e : todasLocais) {
+                            if (e.idEquipa == idEquipaConvite || nomeEquipaConvite.equalsIgnoreCase(e.nome)) {
+                                idLocalAlvo = e.idEquipa;
+                                break;
+                            }
+                        }
+                    }
+                    if (idLocalAlvo <= 0) {
+                        long novoId = equipaRepository.inserirSync(new Equipa(nomeEquipaConvite));
+                        idLocalAlvo = (int) novoId;
+                    }
+                    if (idUtilizador != -1 && idLocalAlvo > 0) {
+                        equipaRepository.adicionarMembro(idUtilizador, idLocalAlvo, null);
+                    }
+                    final int idAbrir = idLocalAlvo > 0 ? idLocalAlvo : idEquipaConvite;
+                    runOnUiThread(() -> {
+                        Toast.makeText(
+                                this,
+                                "Entraste na equipa \"" + nomeEquipaConvite + "\"!",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                        carregarEquipas();
+                        Intent abreProjetos = new Intent(this, ListaProjetosActivity.class);
+                        abreProjetos.putExtra(EXTRA_ID_EQUIPA, idAbrir);
+                        abreProjetos.putExtra(EXTRA_NOME_EQUIPA, nomeEquipaConvite);
+                        startActivity(abreProjetos);
+                    });
                 });
             } catch (Exception e) {
                 String detalhe = e.getMessage() != null ? e.getMessage() : "Erro desconhecido";
@@ -394,11 +450,35 @@ public class ColaboracaoActivity extends AppCompatActivity {
             }
             try {
                 enviarEquipaDiretoSupabase(nomeEquipa);
+                registarCriadorEmMembroEquipaSePossivel(nomeEquipa);
             } catch (Exception e) {
                 Log.e(TAG, "Falha ao enviar equipa para Supabase: " + e.getMessage(), e);
                 filaPendentes.adicionarEquipaPendente(nomeEquipa);
             }
         });
+    }
+
+    private void registarCriadorEmMembroEquipaSePossivel(String nomeEquipa) {
+        String token = obterBearerTokenValido();
+        if (token == null || token.trim().isEmpty()) return;
+        try {
+            String uuid = obterUuidUtilizadorAutenticado(token.trim());
+            if (uuid == null || uuid.isEmpty()) return;
+            JSONArray eqs = getSupabase("equipa", "select=id_equipa,nome&nome=eq." + URLEncoder.encode(nomeEquipa, StandardCharsets.UTF_8.name()));
+            if (eqs.length() > 0) {
+                int idEqRem = eqs.getJSONObject(0).optInt("id_equipa", -1);
+                if (idEqRem > 0) {
+                    JSONObject body = new JSONObject();
+                    body.put("id_equipa", idEqRem);
+                    body.put("id_utilizador", uuid);
+                    try {
+                        postSupabaseComToken("membro_equipa", body, token.trim());
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void editarEquipaSupabase(String nomeAntigo, String novoNome) {
@@ -450,130 +530,14 @@ public class ColaboracaoActivity extends AppCompatActivity {
         deleteSupabase("equipa", query);
     }
 
-    private void enviarProjetoDiretoSupabase(int idEquipa, String nomeProjeto) throws Exception {
-        JSONObject json = new JSONObject();
-        json.put("nome", nomeProjeto);
-        json.put("id_equipa", idEquipa);
-        postSupabase("projeto", json);
-    }
-
-    private void editarProjetoDiretoSupabase(int idEquipa, String nomeAntigo, String novoNome) throws Exception {
-        String filtroNome = !nomeAntigo.isEmpty() ? nomeAntigo : novoNome;
-        String query = "id_equipa=eq." + idEquipa
-                + "&nome=eq." + URLEncoder.encode(filtroNome, StandardCharsets.UTF_8.name());
-        JSONObject body = new JSONObject();
-        body.put("nome", novoNome);
-        patchSupabase("projeto", query, body);
-    }
-
-    private void eliminarProjetoDiretoSupabase(int idEquipa, String nomeProjeto) throws Exception {
-        String query = "id_equipa=eq." + idEquipa
-                + "&nome=eq." + URLEncoder.encode(nomeProjeto, StandardCharsets.UTF_8.name());
-        deleteSupabase("projeto", query);
-    }
-
     private void sincronizarEquipasComSupabase() {
         DatabaseExecutor.getExecutor().execute(() -> {
             if (!temInternet()) {
                 return;
             }
             try {
-                filaPendentes.processarPendentes(new FilaPendentes.OperacaoSender() {
-                    @Override
-                    public void enviarEquipa(String nomeEquipa) throws Exception {
-                        enviarEquipaDiretoSupabase(nomeEquipa);
-                    }
-
-                    @Override
-                    public void editarEquipa(String nomeAntigo, String novoNome) throws Exception {
-                        editarEquipaDiretoSupabase(nomeAntigo, novoNome);
-                    }
-
-                    @Override
-                    public void eliminarEquipa(String nomeEquipa) throws Exception {
-                        eliminarEquipaDiretoSupabase(nomeEquipa);
-                    }
-
-                    @Override
-                    public void enviarProjeto(int idEquipa, String nomeProjeto) throws Exception {
-                        enviarProjetoDiretoSupabase(idEquipa, nomeProjeto);
-                    }
-
-                    @Override
-                    public void editarProjeto(int idEquipa, String nomeAntigo, String novoNome) throws Exception {
-                        editarProjetoDiretoSupabase(idEquipa, nomeAntigo, novoNome);
-                    }
-
-                    @Override
-                    public void eliminarProjeto(int idEquipa, String nomeProjeto) throws Exception {
-                        eliminarProjetoDiretoSupabase(idEquipa, nomeProjeto);
-                    }
-
-                    @Override
-                    public void enviarItem(int idProjeto, String conteudo, boolean concluido) throws Exception {
-                        sincronizadorSupabase.enviarItemDiretoSupabase(idProjeto, conteudo, concluido);
-                    }
-
-                    @Override
-                    public void editarItem(int idProjeto, String conteudoAntigo, String novoConteudo) throws Exception {
-                        sincronizadorSupabase.editarItemDiretoSupabase(idProjeto, conteudoAntigo, novoConteudo);
-                    }
-
-                    @Override
-                    public void atualizarConcluidoItem(int idProjeto, String conteudo, boolean concluido) throws Exception {
-                        sincronizadorSupabase.atualizarConcluidoItemDiretoSupabase(idProjeto, conteudo, concluido);
-                    }
-
-                    @Override
-                    public void eliminarItem(int idProjeto, String conteudo) throws Exception {
-                        sincronizadorSupabase.eliminarItemDiretoSupabase(idProjeto, conteudo);
-                    }
-
-                    @Override
-                    public void alterarAssociacao(
-                            boolean adicionar,
-                            int idProjeto,
-                            String tabelaAssociacao,
-                            String colunaFilho,
-                            String chaveLocal
-                    ) throws Exception {
-                        sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
-                                adicionar, idProjeto, tabelaAssociacao, colunaFilho, chaveLocal
-                        );
-                    }
-                });
-
-                JSONArray remotos = getSupabase("equipa", "select=id_equipa,nome");
-                equipaRepository.obterTodas(locais -> {
-                    for (int i = 0; i < remotos.length(); i++) {
-                        try {
-                            JSONObject obj = remotos.getJSONObject(i);
-                            String nomeRemoto = obj.optString("nome", "").trim();
-                            if (nomeRemoto.isEmpty()) {
-                                continue;
-                            }
-
-                            boolean existe = false;
-                            if (locais != null) {
-                                for (Equipa local : locais) {
-                                    if (nomeRemoto.equalsIgnoreCase(local.nome)) {
-                                        existe = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            if (!existe) {
-                                equipaRepository.inserir(new Equipa(nomeRemoto), idInserido -> {
-                                    if (idUtilizador != -1 && idInserido > 0) {
-                                        equipaRepository.adicionarMembro(idUtilizador, (int) idInserido, null);
-                                    }
-                                });
-                            }
-                        } catch (Exception ignored) {
-                        }
-                    }
-                    carregarEquipas();
-                });
+                filaPendentes.processarPendentes(sincronizadorSupabase.criarOperacaoSender());
+                carregarEquipas();
             } catch (Exception e) {
                 Log.e(TAG, "Falha ao sincronizar equipas com Supabase: " + e.getMessage(), e);
             }

@@ -418,6 +418,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
                         }
                     }
                     carregarProjetos();
+                    carregarMembros();
                 });
             } catch (Exception e) {
                 Log.e(TAG, "Falha ao sincronizar projetos com Supabase: " + e.getMessage(), e);

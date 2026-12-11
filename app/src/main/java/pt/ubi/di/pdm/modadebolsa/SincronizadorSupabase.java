@@ -21,8 +21,10 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
@@ -38,6 +40,7 @@ import pt.ubi.di.pdm.modadebolsa.data.MoldeProjeto;
 import pt.ubi.di.pdm.modadebolsa.data.Projeto;
 import pt.ubi.di.pdm.modadebolsa.data.Tecido;
 import pt.ubi.di.pdm.modadebolsa.data.TecidoProjeto;
+import pt.ubi.di.pdm.modadebolsa.data.Utilizador;
 import pt.ubi.di.pdm.modadebolsa.data.dao.CaracteristicasTecidoDao;
 import pt.ubi.di.pdm.modadebolsa.data.dao.CategoriaMoldeDao;
 import pt.ubi.di.pdm.modadebolsa.data.dao.CorDao;
@@ -46,6 +49,7 @@ import pt.ubi.di.pdm.modadebolsa.data.dao.ItemDao;
 import pt.ubi.di.pdm.modadebolsa.data.dao.MoldeDao;
 import pt.ubi.di.pdm.modadebolsa.data.dao.ProjetoDao;
 import pt.ubi.di.pdm.modadebolsa.data.dao.TecidoDao;
+import pt.ubi.di.pdm.modadebolsa.data.dao.UtilizadorDao;
 import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
 
 public class SincronizadorSupabase {
@@ -61,12 +65,14 @@ public class SincronizadorSupabase {
     private final Context appContext;
     private final AppDatabase db;
     private final SessaoManager sessaoManager;
+    private final SupabaseAuth supabaseAuth;
     private final FilaPendentes filaPendentes;
 
     public SincronizadorSupabase(Context context) {
         this.appContext = context.getApplicationContext();
         this.db = AppDatabase.getInstance(this.appContext);
         this.sessaoManager = new SessaoManager(this.appContext);
+        this.supabaseAuth = new SupabaseAuth(this.appContext);
         this.filaPendentes = new FilaPendentes(this.appContext);
     }
 
@@ -85,6 +91,18 @@ public class SincronizadorSupabase {
 
     private String obterBearerToken() {
         return SUPABASE_ANON_KEY;
+    }
+
+    public String obterTokenSessaoSeExistir() {
+        if (supabaseAuth != null && supabaseAuth.getAccessToken() != null
+                && !supabaseAuth.getAccessToken().trim().isEmpty()) {
+            return supabaseAuth.getAccessToken().trim();
+        }
+        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
+                && !sessaoManager.obterAccessToken().trim().isEmpty()) {
+            return sessaoManager.obterAccessToken().trim();
+        }
+        return null;
     }
 
     public FilaPendentes.OperacaoSender criarOperacaoSender() {
@@ -172,7 +190,7 @@ public class SincronizadorSupabase {
                 sincronizarTecidos();
                 sincronizarMoldes();
                 sincronizarCores();
-                sincronizarEquipas();
+                sincronizarEquipasEMembros();
 
                 sincronizarProjetos();
                 sincronizarItens();
@@ -193,8 +211,9 @@ public class SincronizadorSupabase {
     }
 
     public void enviarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
+        if (nomeEquipa == null || nomeEquipa.trim().isEmpty()) return;
         JSONObject body = new JSONObject();
-        body.put("nome", nomeEquipa);
+        body.put("nome", nomeEquipa.trim());
         post("equipa", body);
     }
 
@@ -210,6 +229,13 @@ public class SincronizadorSupabase {
 
     public void enviarProjetoDiretoSupabase(int idEquipaLocal, String nomeProjeto) throws Exception {
         int idEquipaRemoto = resolverIdEquipaRemotoPorLocal(idEquipaLocal);
+        if (idEquipaRemoto <= 0) {
+            Equipa eLocal = db.equipaDao().obterPorId(idEquipaLocal);
+            if (eLocal != null && eLocal.nome != null && !eLocal.nome.trim().isEmpty()) {
+                enviarEquipaDiretoSupabase(eLocal.nome.trim());
+                idEquipaRemoto = resolverIdEquipaRemotoPorLocal(idEquipaLocal);
+            }
+        }
         if (idEquipaRemoto <= 0) {
             throw new Exception("id_equipa remoto não encontrado para idLocal=" + idEquipaLocal);
         }
@@ -242,22 +268,15 @@ public class SincronizadorSupabase {
         delete("projeto", filtro);
     }
 
-    public void atualizarDataEntregaDiretoSupabase(int idProjetoLocal, long dataEntregaMs) throws Exception {
-        int idProjetoRemoto = resolverIdProjetoRemoto(idProjetoLocal);
-        if (idProjetoRemoto <= 0) {
-            throw new Exception("id_projeto remoto não encontrado para idLocal=" + idProjetoLocal);
-        }
-        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-        String dataIso = sdf.format(new Date(dataEntregaMs));
-
-        JSONObject body = new JSONObject();
-        body.put("data_entrega", dataIso);
-        patch("projeto", "id_projeto=eq." + idProjetoRemoto, body);
-    }
-
     public void enviarItemDiretoSupabase(int idProjetoLocal, String conteudo, boolean concluido) throws Exception {
         int idProjetoRemoto = resolverIdProjetoRemoto(idProjetoLocal);
+        if (idProjetoRemoto <= 0) {
+            Projeto pLocal = db.projetoDao().obterPorId(idProjetoLocal);
+            if (pLocal != null && pLocal.nome != null && !pLocal.nome.trim().isEmpty()) {
+                enviarProjetoDiretoSupabase(pLocal.idEquipa, pLocal.nome.trim());
+                idProjetoRemoto = resolverIdProjetoRemoto(idProjetoLocal);
+            }
+        }
         if (idProjetoRemoto <= 0) {
             throw new Exception("id_projeto remoto não encontrado para idLocal=" + idProjetoLocal);
         }
@@ -573,35 +592,137 @@ public class SincronizadorSupabase {
         }
     }
 
-    private void sincronizarEquipas() throws Exception {
-        EquipaDao dao = db.equipaDao();
-        JSONArray remotos = get("equipa", "select=id_equipa,nome&order=id_equipa.asc");
-        List<Equipa> locais = dao.obterTodas();
+    private void sincronizarEquipasEMembros() throws Exception {
+        EquipaDao equipaDao = db.equipaDao();
+        UtilizadorDao utilizadorDao = db.utilizadorDao();
+
+        JSONArray equipasRemotas = get("equipa", "select=id_equipa,nome&order=id_equipa.asc");
+        JSONArray membrosRemotos;
+        try {
+            membrosRemotos = get("membro_equipa", "select=id_equipa,id_utilizador");
+        } catch (Exception e) {
+            Log.w(TAG, "Tabela membro_equipa indisponível ou sem leitura: " + e.getMessage());
+            membrosRemotos = new JSONArray();
+        }
+
         int idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
+        Utilizador utilizadorAtivo = (idUtilizadorAtivo != -1)
+                ? utilizadorDao.obterPorId(idUtilizadorAtivo)
+                : null;
 
-        for (int i = 0; i < remotos.length(); i++) {
-            JSONObject obj = remotos.getJSONObject(i);
-            String nome = obj.optString("nome", "").trim();
-            if (nome.isEmpty()) continue;
+        String uuidAtual = null;
+        String emailAtual = (utilizadorAtivo != null && utilizadorAtivo.email != null)
+                ? utilizadorAtivo.email.trim()
+                : null;
 
-            boolean existe = false;
-            for (Equipa e : locais) {
-                if (nome.equalsIgnoreCase(e.nome)) {
-                    existe = true;
-                    if (idUtilizadorAtivo != -1) {
-                        dao.adicionarMembro(new MembroEquipa(idUtilizadorAtivo, e.idEquipa));
-                    }
-                    break;
+        String tokenSessao = obterTokenSessaoSeExistir();
+        if (tokenSessao != null) {
+            try {
+                JSONObject userObj = obterUserAuthSupabase(tokenSessao);
+                uuidAtual = userObj.optString("id", "").trim();
+                String emailAuth = userObj.optString("email", "").trim();
+                if (!emailAuth.isEmpty()) {
+                    emailAtual = emailAuth;
                 }
+            } catch (Exception e) {
+                Log.w(TAG, "Não foi possível obter utilizador autenticado em /auth/v1/user: " + e.getMessage());
+            }
+        }
+
+        if (emailAtual != null && !emailAtual.isEmpty()) {
+            Utilizador porEmail = utilizadorDao.obterPorEmail(emailAtual);
+            if (porEmail == null) {
+                long novoId = utilizadorDao.inserir(new Utilizador(emailAtual, ""));
+                if (novoId > 0) {
+                    idUtilizadorAtivo = (int) novoId;
+                    sessaoManager.definirUtilizadorAtivo(idUtilizadorAtivo);
+                    utilizadorAtivo = utilizadorDao.obterPorId(idUtilizadorAtivo);
+                }
+            } else if (idUtilizadorAtivo == -1) {
+                idUtilizadorAtivo = porEmail.idUtilizador;
+                sessaoManager.definirUtilizadorAtivo(idUtilizadorAtivo);
+                utilizadorAtivo = porEmail;
+            }
+        }
+
+        Set<Integer> equipasPermitidasRemotas = new HashSet<>();
+        for (int i = 0; i < membrosRemotos.length(); i++) {
+            JSONObject mObj = membrosRemotos.getJSONObject(i);
+            int idEqRem = mObj.optInt("id_equipa", -1);
+            String idUserRem = mObj.optString("id_utilizador", "").trim();
+            if (idEqRem <= 0 || idUserRem.isEmpty()) continue;
+
+            if (uuidAtual != null && !uuidAtual.isEmpty() && uuidAtual.equalsIgnoreCase(idUserRem)) {
+                equipasPermitidasRemotas.add(idEqRem);
             }
 
-            if (!existe) {
-                long idInserido = dao.inserir(new Equipa(nome));
-                if (idUtilizadorAtivo != -1 && idInserido > 0) {
-                    dao.adicionarMembro(new MembroEquipa(idUtilizadorAtivo, (int) idInserido));
+            String nomeEq = encontrarNomeEquipaRemota(equipasRemotas, idEqRem);
+            if (!nomeEq.isEmpty()) {
+                for (Equipa eqLocal : equipaDao.obterTodas()) {
+                    if (nomeEq.equalsIgnoreCase(eqLocal.nome)) {
+                        String rotuloMembro = (uuidAtual != null && uuidAtual.equalsIgnoreCase(idUserRem)
+                                && emailAtual != null && !emailAtual.isEmpty())
+                                ? emailAtual
+                                : (idUserRem.length() > 8 ? idUserRem.substring(0, 8) + "@membro" : idUserRem);
+                        Utilizador membroLocal = utilizadorDao.obterPorEmail(rotuloMembro);
+                        int idMembroLocal;
+                        if (membroLocal == null) {
+                            long ins = utilizadorDao.inserir(new Utilizador(rotuloMembro, ""));
+                            idMembroLocal = (int) ins;
+                        } else {
+                            idMembroLocal = membroLocal.idUtilizador;
+                        }
+                        if (idMembroLocal > 0) {
+                            equipaDao.adicionarMembro(new MembroEquipa(idMembroLocal, eqLocal.idEquipa));
+                        }
+                        break;
+                    }
                 }
             }
         }
+
+        if (uuidAtual != null && !uuidAtual.isEmpty() && idUtilizadorAtivo != -1) {
+            for (int i = 0; i < equipasRemotas.length(); i++) {
+                JSONObject obj = equipasRemotas.getJSONObject(i);
+                int idEqRem = obj.optInt("id_equipa", -1);
+                String nome = obj.optString("nome", "").trim();
+                if (idEqRem <= 0 || nome.isEmpty()) continue;
+                if (!equipasPermitidasRemotas.contains(idEqRem)) continue;
+
+                Equipa encontrada = null;
+                for (Equipa e : equipaDao.obterTodas()) {
+                    if (nome.equalsIgnoreCase(e.nome)) {
+                        encontrada = e;
+                        break;
+                    }
+                }
+                if (encontrada == null) {
+                    long idInserido = equipaDao.inserir(new Equipa(nome));
+                    if (idInserido > 0) {
+                        equipaDao.adicionarMembro(new MembroEquipa(idUtilizadorAtivo, (int) idInserido));
+                    }
+                } else {
+                    equipaDao.adicionarMembro(new MembroEquipa(idUtilizadorAtivo, encontrada.idEquipa));
+                }
+            }
+        }
+    }
+
+    private JSONObject obterUserAuthSupabase(String bearerToken) throws Exception {
+        URL url = new URL(SUPABASE_URL + "/auth/v1/user");
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
+        conn.setRequestMethod("GET");
+        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+        conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+        int code = conn.getResponseCode();
+        String corpo = lerResposta(conn, code);
+        conn.disconnect();
+        if (code < 200 || code >= 300) {
+            throw new Exception("HTTP " + code + " (/auth/v1/user): " + corpo);
+        }
+        return new JSONObject(corpo);
     }
 
     private void sincronizarProjetos() throws Exception {
@@ -696,6 +817,7 @@ public class SincronizadorSupabase {
         List<Cor> coresLocais = corDao.obterTodas();
 
         JSONArray mpArray = get("molde_projeto", "select=id_molde,id_projeto");
+        Set<String> paresMoldeRemotos = new HashSet<>();
         for (int i = 0; i < mpArray.length(); i++) {
             JSONObject r = mpArray.getJSONObject(i);
             int idProjLocal = encontrarIdProjetoLocal(
@@ -713,10 +835,22 @@ public class SincronizadorSupabase {
             }
             if (idProjLocal > 0 && idMoldeLocal > 0) {
                 projetoDao.adicionarMolde(new MoldeProjeto(idMoldeLocal, idProjLocal));
+                paresMoldeRemotos.add(idProjLocal + ":" + idMoldeLocal);
+            }
+        }
+        for (Projeto proj : projetosLocais) {
+            List<Molde> atuais = projetoDao.obterMoldes(proj.idProjeto);
+            if (atuais != null) {
+                for (Molde m : atuais) {
+                    if (!paresMoldeRemotos.contains(proj.idProjeto + ":" + m.idMolde)) {
+                        projetoDao.removerMolde(m.idMolde, proj.idProjeto);
+                    }
+                }
             }
         }
 
         JSONArray tpArray = get("tecido_projeto", "select=id_tecido,id_projeto");
+        Set<String> paresTecidoRemotos = new HashSet<>();
         for (int i = 0; i < tpArray.length(); i++) {
             JSONObject r = tpArray.getJSONObject(i);
             int idProjLocal = encontrarIdProjetoLocal(
@@ -734,10 +868,22 @@ public class SincronizadorSupabase {
             }
             if (idProjLocal > 0 && idTecidoLocal > 0) {
                 projetoDao.adicionarTecido(new TecidoProjeto(idTecidoLocal, idProjLocal));
+                paresTecidoRemotos.add(idProjLocal + ":" + idTecidoLocal);
+            }
+        }
+        for (Projeto proj : projetosLocais) {
+            List<Tecido> atuais = projetoDao.obterTecidos(proj.idProjeto);
+            if (atuais != null) {
+                for (Tecido t : atuais) {
+                    if (!paresTecidoRemotos.contains(proj.idProjeto + ":" + t.idTecido)) {
+                        projetoDao.removerTecido(t.idTecido, proj.idProjeto);
+                    }
+                }
             }
         }
 
         JSONArray cpArray = get("cor_projeto", "select=id_cor,id_projeto");
+        Set<String> paresCorRemotos = new HashSet<>();
         for (int i = 0; i < cpArray.length(); i++) {
             JSONObject r = cpArray.getJSONObject(i);
             int idProjLocal = encontrarIdProjetoLocal(
@@ -755,6 +901,17 @@ public class SincronizadorSupabase {
             }
             if (idProjLocal > 0 && idCorLocal > 0) {
                 projetoDao.adicionarCor(new CorProjeto(idCorLocal, idProjLocal));
+                paresCorRemotos.add(idProjLocal + ":" + idCorLocal);
+            }
+        }
+        for (Projeto proj : projetosLocais) {
+            List<Cor> atuais = projetoDao.obterCores(proj.idProjeto);
+            if (atuais != null) {
+                for (Cor c : atuais) {
+                    if (!paresCorRemotos.contains(proj.idProjeto + ":" + c.idCor)) {
+                        projetoDao.removerCor(c.idCor, proj.idProjeto);
+                    }
+                }
             }
         }
     }
