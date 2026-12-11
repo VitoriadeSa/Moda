@@ -20,7 +20,7 @@
         <ImageView
             android:id="@+id/ivTecido"
             android:layout_width="match_parent"
-            android:layout_height="110dp"
+            android:layout_height="200dp"
             android:contentDescription="@null"
             android:scaleType="centerCrop" />
 
