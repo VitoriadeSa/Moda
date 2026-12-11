@@ -48,7 +48,7 @@ public class CategoriaAdapter extends RecyclerView.Adapter<CategoriaAdapter.VH> 
         String imagem = Silhuetas.imagemCategoria(cat.nomeCategoria);
         boolean foto = ImagemUtil.temImagem(holder.itemView.getContext(), imagem);
         int pad = foto ? 0 : (int) (8 * holder.itemView.getResources().getDisplayMetrics().density);
-        holder.b.ivCategoria.setScaleType(foto ? ImageView.ScaleType.CENTER_CROP
+        holder.b.ivCategoria.setScaleType(foto ? ImageView.ScaleType.FIT_CENTER
                 : ImageView.ScaleType.FIT_CENTER);
         holder.b.ivCategoria.setPadding(pad, pad, pad, pad);
         ImagemUtil.carregar(holder.b.ivCategoria, imagem,

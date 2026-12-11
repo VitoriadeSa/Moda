@@ -51,9 +51,15 @@ public class MoldeAdapter extends RecyclerView.Adapter<MoldeAdapter.VH> {
     public void onBindViewHolder(@NonNull VH holder, int position) {
         Molde m = visiveis.get(position);
         holder.b.tvNomeMolde.setText(m.nomeMolde);
+
         boolean foto = ImagemUtil.temImagem(holder.itemView.getContext(), m.pathImagem);
-        int pad = foto ? 0 : (int) (8 * holder.itemView.getResources().getDisplayMetrics().density);
-        holder.b.ivMolde.setScaleType(foto ? ImageView.ScaleType.CENTER_CROP
+        float d = holder.itemView.getResources().getDisplayMetrics().density;
+
+        int padFoto = (int) (16 * d);     // padding quando há foto
+        int padSilhueta = (int) (8 * d);  // padding da silhueta (placeholder)
+        int pad = foto ? padFoto : padSilhueta;
+
+        holder.b.ivMolde.setScaleType(foto ? ImageView.ScaleType.FIT_CENTER
                 : ImageView.ScaleType.FIT_CENTER);
         holder.b.ivMolde.setPadding(pad, pad, pad, pad);
         ImagemUtil.carregar(holder.b.ivMolde, m.pathImagem, placeholder);
