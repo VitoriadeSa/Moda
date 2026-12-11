@@ -8,6 +8,8 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.util.Log;
 import android.view.View;
@@ -51,6 +53,7 @@ import pt.ubi.di.pdm.modadebolsa.ui.ProjetoAdapter;
 public class ListaProjetosActivity extends AppCompatActivity {
 
     private static final String TAG = "ModaConvite";
+    private static final long INTERVALO_SYNC_MS = 4000L;
 
     private static final String SUPABASE_URL = "https://vjqvzvoijendzefjpfbp.supabase.co";
     private static final String SUPABASE_ANON_KEY = "sb_publishable_TTBDalIlfgb0pzXIq5Bnrw_eXrnQgM6";
@@ -68,6 +71,20 @@ public class ListaProjetosActivity extends AppCompatActivity {
     private SessaoManager sessaoManager;
     private FilaPendentes filaPendentes;
     private SincronizadorSupabase sincronizadorSupabase;
+
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private boolean syncAtivo = false;
+
+    private final Runnable syncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!syncAtivo || isFinishing() || isDestroyed()) {
+                return;
+            }
+            sincronizarProjetosComSupabase();
+            syncHandler.postDelayed(this, INTERVALO_SYNC_MS);
+        }
+    };
 
     private final ListaAdapter<Utilizador> adapterMembros =
             new ListaAdapter<>(R.layout.item_membro, this::ligarMembro);
@@ -146,6 +163,21 @@ public class ListaProjetosActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        syncAtivo = true;
+        syncHandler.removeCallbacks(syncRunnable);
+        syncHandler.postDelayed(syncRunnable, INTERVALO_SYNC_MS);
+    }
+
+    @Override
+    protected void onStop() {
+        syncAtivo = false;
+        syncHandler.removeCallbacks(syncRunnable);
+        super.onStop();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
@@ -154,7 +186,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
         sincronizarProjetosComSupabase();
 
         sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
-            if (sucesso && !isFinishing()) {
+            if (sucesso && !isFinishing() && !isDestroyed()) {
                 runOnUiThread(() -> {
                     carregarProjetos();
                     carregarMembros();

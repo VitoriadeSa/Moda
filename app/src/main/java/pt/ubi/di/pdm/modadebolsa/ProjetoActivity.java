@@ -7,6 +7,8 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.util.Log;
 import android.view.View;
@@ -57,6 +59,7 @@ import pt.ubi.di.pdm.modadebolsa.ui.Silhuetas;
 public class ProjetoActivity extends AppCompatActivity {
 
     private static final String TAG = "ProjetoActivitySync";
+    private static final long INTERVALO_SYNC_MS = 4000L;
 
     public static final String EXTRA_ID_PROJETO = "idProjeto";
     public static final String EXTRA_NOME_PROJETO = "nomeProjeto";
@@ -80,6 +83,20 @@ public class ProjetoActivity extends AppCompatActivity {
     private SincronizadorSupabase sincronizadorSupabase;
     private FilaPendentes filaPendentes;
     private PermissaoNotificacoes permissaoNotificacoes;
+
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private boolean syncAtivo = false;
+
+    private final Runnable syncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!syncAtivo || isFinishing() || isDestroyed()) {
+                return;
+            }
+            executarCicloSincronizacao();
+            syncHandler.postDelayed(this, INTERVALO_SYNC_MS);
+        }
+    };
 
     private final ListaAdapter<Item> adapterPorFazer =
             new ListaAdapter<>(R.layout.item_tarefa, this::ligarTarefa);
@@ -156,6 +173,38 @@ public class ProjetoActivity extends AppCompatActivity {
         binding.btnTestarNotificacao.setOnClickListener(v -> testarNotificacao());
     }
 
+    @Override
+    protected void onStart() {
+        super.onStart();
+        syncAtivo = true;
+        syncHandler.removeCallbacks(syncRunnable);
+        syncHandler.postDelayed(syncRunnable, INTERVALO_SYNC_MS);
+    }
+
+    @Override
+    protected void onStop() {
+        syncAtivo = false;
+        syncHandler.removeCallbacks(syncRunnable);
+        super.onStop();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
+        carregar();
+        executarCicloSincronizacao();
+    }
+
+    private void executarCicloSincronizacao() {
+        sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
+            sincronizarProjetoComSupabase();
+            if (sucesso && !isFinishing() && !isDestroyed()) {
+                runOnUiThread(this::carregar);
+            }
+        });
+    }
+
     private void removerAssociacaoMoldeSupabase(int idMolde) {
         DatabaseExecutor.getExecutor().execute(() -> {
             if (!temInternet()) return;
@@ -216,7 +265,6 @@ public class ProjetoActivity extends AppCompatActivity {
                     }
                     patchSupabase("projeto", "id_projeto=eq." + idRemoto, patchBody);
                     nomeAnteriorRemoto = nomeAtual;
-                    Log.d(TAG, "Projeto id_projeto=" + idRemoto + " atualizado na Supabase (nome=" + nomeAtual + ", data_entrega=" + dataIso + ")");
                 } else {
                     JSONObject jsonProjeto = new JSONObject();
                     jsonProjeto.put("nome", nomeAtual);
@@ -228,7 +276,6 @@ public class ProjetoActivity extends AppCompatActivity {
                     }
                     postSupabase("projeto", jsonProjeto);
                     nomeAnteriorRemoto = nomeAtual;
-                    Log.d(TAG, "Projeto inserido na Supabase (nome=" + nomeAtual + ", data_entrega=" + dataIso + ")");
                 }
             } catch (Exception e) {
                 Log.e(TAG, "Falha ao gravar projeto na Supabase: " + e.getMessage(), e);
@@ -341,20 +388,6 @@ public class ProjetoActivity extends AppCompatActivity {
         int dias = NotificacaoHelper.diasRestantes(projeto.dataEntrega);
         NotificacaoHelper.mostrar(this, projeto, dias);
         Toast.makeText(this, "Notificação enviada!", Toast.LENGTH_SHORT).show();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
-        carregar();
-
-        sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
-            sincronizarProjetoComSupabase();
-            if (sucesso && !isFinishing()) {
-                runOnUiThread(this::carregar);
-            }
-        });
     }
 
     private void carregar() {
