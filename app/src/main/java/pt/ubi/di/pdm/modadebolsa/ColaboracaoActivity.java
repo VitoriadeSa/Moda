@@ -598,8 +598,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
     }
 
     private String obterTokenAuth() {
-        String token = obterBearerTokenValido();
-        return token != null ? token : SUPABASE_ANON_KEY;
+        return SUPABASE_ANON_KEY;
     }
 
     private void postSupabase(String tabela, JSONObject payload) throws Exception {

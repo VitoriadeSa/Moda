@@ -59,14 +59,12 @@ public class SincronizadorSupabase {
 
     private final Context appContext;
     private final AppDatabase db;
-    private final SupabaseAuth supabaseAuth;
     private final SessaoManager sessaoManager;
     private final FilaPendentes filaPendentes;
 
     public SincronizadorSupabase(Context context) {
         this.appContext = context.getApplicationContext();
         this.db = AppDatabase.getInstance(this.appContext);
-        this.supabaseAuth = new SupabaseAuth(this.appContext);
         this.sessaoManager = new SessaoManager(this.appContext);
         this.filaPendentes = new FilaPendentes(this.appContext);
     }
@@ -85,14 +83,6 @@ public class SincronizadorSupabase {
     }
 
     private String obterBearerToken() {
-        if (supabaseAuth != null && supabaseAuth.getAccessToken() != null
-                && !supabaseAuth.getAccessToken().trim().isEmpty()) {
-            return supabaseAuth.getAccessToken().trim();
-        }
-        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
-                && !sessaoManager.obterAccessToken().trim().isEmpty()) {
-            return sessaoManager.obterAccessToken().trim();
-        }
         return SUPABASE_ANON_KEY;
     }
 
@@ -174,10 +164,8 @@ public class SincronizadorSupabase {
             }
 
             try {
-                // 1. Reprocessar fila de operações pendentes pela ordem registada
                 filaPendentes.processarPendentes(criarOperacaoSender());
 
-                // 2. Conciliar tabelas-pai
                 sincronizarCategorias();
                 sincronizarCaracteristicasTecido();
                 sincronizarTecidos();
@@ -185,7 +173,6 @@ public class SincronizadorSupabase {
                 sincronizarCores();
                 sincronizarEquipas();
 
-                // 3. Conciliar tabelas dependentes e junções
                 sincronizarProjetos();
                 sincronizarItens();
                 sincronizarAssociacoesProjeto();
@@ -203,8 +190,6 @@ public class SincronizadorSupabase {
             }
         });
     }
-
-    // --- Operações diretas de Equipa e Projeto ---
 
     public void enviarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
         JSONObject body = new JSONObject();
@@ -235,23 +220,40 @@ public class SincronizadorSupabase {
 
     public void editarProjetoDiretoSupabase(int idEquipaLocal, String nomeAntigo, String novoNome) throws Exception {
         int idEquipaRemoto = resolverIdEquipaRemotoPorLocal(idEquipaLocal);
-        if (idEquipaRemoto <= 0) {
-            throw new Exception("id_equipa remoto não encontrado para idLocal=" + idEquipaLocal);
-        }
         JSONObject body = new JSONObject();
         body.put("nome", novoNome);
-        patch("projeto", "id_equipa=eq." + idEquipaRemoto + "&nome=eq." + encode(nomeAntigo), body);
+
+        String filtro = (nomeAntigo != null && !nomeAntigo.trim().isEmpty())
+                ? "nome=eq." + encode(nomeAntigo.trim())
+                : "nome=eq." + encode(novoNome.trim());
+        if (idEquipaRemoto > 0) {
+            filtro = "id_equipa=eq." + idEquipaRemoto + "&" + filtro;
+        }
+        patch("projeto", filtro, body);
     }
 
     public void eliminarProjetoDiretoSupabase(int idEquipaLocal, String nomeProjeto) throws Exception {
         int idEquipaRemoto = resolverIdEquipaRemotoPorLocal(idEquipaLocal);
-        if (idEquipaRemoto <= 0) {
-            throw new Exception("id_equipa remoto não encontrado para idLocal=" + idEquipaLocal);
+        String filtro = "nome=eq." + encode(nomeProjeto);
+        if (idEquipaRemoto > 0) {
+            filtro = "id_equipa=eq." + idEquipaRemoto + "&" + filtro;
         }
-        delete("projeto", "id_equipa=eq." + idEquipaRemoto + "&nome=eq." + encode(nomeProjeto));
+        delete("projeto", filtro);
     }
 
-    // --- Operações diretas de Item ---
+    public void atualizarDataEntregaDiretoSupabase(int idProjetoLocal, long dataEntregaMs) throws Exception {
+        int idProjetoRemoto = resolverIdProjetoRemoto(idProjetoLocal);
+        if (idProjetoRemoto <= 0) {
+            throw new Exception("id_projeto remoto não encontrado para idLocal=" + idProjetoLocal);
+        }
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        String dataIso = sdf.format(new Date(dataEntregaMs));
+
+        JSONObject body = new JSONObject();
+        body.put("data_entrega", dataIso);
+        patch("projeto", "id_projeto=eq." + idProjetoRemoto, body);
+    }
 
     public void enviarItemDiretoSupabase(int idProjetoLocal, String conteudo, boolean concluido) throws Exception {
         int idProjetoRemoto = resolverIdProjetoRemoto(idProjetoLocal);
@@ -293,8 +295,6 @@ public class SincronizadorSupabase {
         }
         delete("item", "id_projeto=eq." + idProjetoRemoto + "&conteudo=eq." + encode(conteudo));
     }
-
-    // --- Operações diretas de associações (molde_projeto, tecido_projeto, cor_projeto) ---
 
     public void alterarAssociacaoDiretoSupabase(
             boolean adicionar,
@@ -406,8 +406,6 @@ public class SincronizadorSupabase {
             }
         }
     }
-
-    // --- Reconciliação de todas as entidades ---
 
     private void sincronizarCategorias() throws Exception {
         CategoriaMoldeDao dao = db.categoriaMoldeDao();
@@ -916,81 +914,49 @@ public class SincronizadorSupabase {
 
     private JSONArray get(String tabela, String query) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela + (query != null && !query.isEmpty() ? "?" + query : "");
-        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
-        conn.setRequestMethod("GET");
-        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterBearerToken());
-        conn.setRequestProperty("Accept", "application/json");
-        int code = conn.getResponseCode();
-        String corpo = lerResposta(conn, code);
-        conn.disconnect();
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + " (GET " + tabela + "): " + corpo);
-        }
-        return new JSONArray(corpo);
+        return new JSONArray(executarRequisicao("GET", endpoint, null, obterBearerToken()));
     }
 
     public void post(String tabela, JSONObject payload) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela;
-        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
-        conn.setRequestMethod("POST");
-        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterBearerToken());
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("Prefer", "return=minimal");
-        conn.setDoOutput(true);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        int code = conn.getResponseCode();
-        String corpo = lerResposta(conn, code);
-        conn.disconnect();
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + " (POST " + tabela + "): " + corpo);
-        }
+        executarRequisicao("POST", endpoint, payload.toString(), obterBearerToken());
     }
 
     public void patch(String tabela, String query, JSONObject payload) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela + (query != null && !query.isEmpty() ? "?" + query : "");
-        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
-        conn.setRequestMethod("PATCH");
-        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterBearerToken());
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("Prefer", "return=minimal");
-        conn.setDoOutput(true);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        int code = conn.getResponseCode();
-        String corpo = lerResposta(conn, code);
-        conn.disconnect();
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + " (PATCH " + tabela + "): " + corpo);
-        }
+        executarRequisicao("PATCH", endpoint, payload.toString(), obterBearerToken());
     }
 
     public void delete(String tabela, String query) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela + (query != null && !query.isEmpty() ? "?" + query : "");
+        executarRequisicao("DELETE", endpoint, null, obterBearerToken());
+    }
+
+    private String executarRequisicao(String metodo, String endpoint, String bodyJson, String bearer) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(8000);
-        conn.setRequestMethod("DELETE");
+        conn.setRequestMethod(metodo);
         conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterBearerToken());
-        conn.setRequestProperty("Prefer", "return=minimal");
+        conn.setRequestProperty("Authorization", "Bearer " + bearer);
+        conn.setRequestProperty("Accept", "application/json");
+        if (bodyJson != null) {
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Prefer", "return=minimal");
+            conn.setDoOutput(true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(bodyJson.getBytes(StandardCharsets.UTF_8));
+            }
+        } else if ("DELETE".equals(metodo)) {
+            conn.setRequestProperty("Prefer", "return=minimal");
+        }
         int code = conn.getResponseCode();
         String corpo = lerResposta(conn, code);
         conn.disconnect();
         if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + " (DELETE " + tabela + "): " + corpo);
+            throw new Exception("HTTP " + code + " (" + metodo + " " + endpoint + "): " + corpo);
         }
+        return corpo;
     }
 
     private String lerResposta(HttpURLConnection conn, int code) throws IOException {
