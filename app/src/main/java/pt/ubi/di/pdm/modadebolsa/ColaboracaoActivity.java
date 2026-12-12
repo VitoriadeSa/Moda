@@ -190,8 +190,11 @@ public class ColaboracaoActivity extends AppCompatActivity {
         sincronizarEquipasComSupabase();
 
         sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
-            if (sucesso && !isFinishing() && !isDestroyed()) {
-                runOnUiThread(this::carregarEquipas);
+            if (!isFinishing() && !isDestroyed()) {
+                runOnUiThread(() -> {
+                    idUtilizador = sessaoManager.obterUtilizadorAtivo();
+                    carregarEquipas();
+                });
             }
         });
     }
@@ -335,6 +338,19 @@ public class ColaboracaoActivity extends AppCompatActivity {
                         if (!msg.contains("HTTP 409")) {
                             throw postEx;
                         }
+                    }
+                } else if (emailUtilizador != null && !emailUtilizador.isEmpty()) {
+                    try {
+                        JSONObject patchBody = new JSONObject();
+                        patchBody.put("email", emailUtilizador);
+                        patchSupabaseComToken(
+                                "membro_equipa",
+                                "id_equipa=eq." + idEquipaRemotoAlvo
+                                        + "&id_utilizador=eq." + URLEncoder.encode(uuidUtilizador, StandardCharsets.UTF_8.name()),
+                                patchBody,
+                                tokenFinal
+                        );
+                    } catch (Exception ignored) {
                     }
                 }
 
@@ -701,6 +717,10 @@ public class ColaboracaoActivity extends AppCompatActivity {
     }
 
     private void patchSupabase(String tabela, String query, JSONObject payload) throws Exception {
+        patchSupabaseComToken(tabela, query, payload, obterTokenAuth());
+    }
+
+    private void patchSupabaseComToken(String tabela, String query, JSONObject payload, String bearerToken) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela
                 + (query != null && !query.isEmpty() ? "?" + query : "");
         URL url = new URL(endpoint);
@@ -709,7 +729,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
         conn.setReadTimeout(8000);
         conn.setRequestMethod("PATCH");
         conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
+        conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("Prefer", "return=minimal");
         conn.setDoOutput(true);

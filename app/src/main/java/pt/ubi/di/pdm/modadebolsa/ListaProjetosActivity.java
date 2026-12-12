@@ -191,6 +191,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
         sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
             if (!isFinishing() && !isDestroyed()) {
                 runOnUiThread(() -> {
+                    idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
                     carregarProjetos();
                     carregarMembros();
                 });

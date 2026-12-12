@@ -214,9 +214,83 @@ public class SincronizadorSupabase {
 
     public void enviarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
         if (nomeEquipa == null || nomeEquipa.trim().isEmpty()) return;
-        JSONObject body = new JSONObject();
-        body.put("nome", nomeEquipa.trim());
-        post("equipa", body);
+        String nomeLimpo = nomeEquipa.trim();
+        JSONArray existentes = get("equipa", "select=id_equipa,nome&nome=eq." + encode(nomeLimpo));
+        if (existentes.length() == 0) {
+            JSONObject body = new JSONObject();
+            body.put("nome", nomeLimpo);
+            post("equipa", body);
+        }
+        garantirMembroAtualNaEquipa(nomeLimpo);
+    }
+
+    public void garantirMembroAtualNaEquipa(String nomeEquipa) {
+        if (nomeEquipa == null || nomeEquipa.trim().isEmpty()) return;
+        String token = obterTokenSessaoSeExistir();
+        if (token == null || token.isEmpty()) return;
+        try {
+            JSONObject userObj = obterUserAuthSupabase(token);
+            String uuid = userObj.optString("id", "").trim();
+            String email = limparEmailJson(userObj, "email");
+            if (uuid.isEmpty()) return;
+
+            String tokenLeitura = token;
+            JSONArray eqs = getComToken(
+                    "equipa",
+                    "select=id_equipa,nome&nome=eq." + encode(nomeEquipa.trim()),
+                    tokenLeitura
+            );
+            if (eqs.length() == 0) return;
+            int idEqRem = eqs.getJSONObject(0).optInt("id_equipa", -1);
+            if (idEqRem <= 0) return;
+
+            JSONArray membros;
+            try {
+                membros = getComToken(
+                        "membro_equipa",
+                        "select=id_equipa,id_utilizador,email&id_equipa=eq." + idEqRem
+                                + "&id_utilizador=eq." + encode(uuid),
+                        tokenLeitura
+                );
+            } catch (Exception e) {
+                membros = getComToken(
+                        "membro_equipa",
+                        "select=id_equipa,id_utilizador&id_equipa=eq." + idEqRem
+                                + "&id_utilizador=eq." + encode(uuid),
+                        tokenLeitura
+                );
+            }
+
+            if (membros.length() == 0) {
+                JSONObject body = new JSONObject();
+                body.put("id_equipa", idEqRem);
+                body.put("id_utilizador", uuid);
+                if (!email.isEmpty()) {
+                    body.put("email", email);
+                }
+                try {
+                    postComToken("membro_equipa", body, token);
+                } catch (Exception ignored) {
+                }
+            } else if (!email.isEmpty()) {
+                String emailAtualLinha = limparEmailJson(membros.getJSONObject(0), "email");
+                if (emailAtualLinha.isEmpty() || !email.equalsIgnoreCase(emailAtualLinha)) {
+                    JSONObject patchBody = new JSONObject();
+                    patchBody.put("email", email);
+                    try {
+                        patchComToken(
+                                "membro_equipa",
+                                "id_equipa=eq." + idEqRem + "&id_utilizador=eq." + encode(uuid),
+                                patchBody,
+                                token
+                        );
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Aviso ao garantir membro_equipa: " + e.getMessage());
+        }
     }
 
     public void editarEquipaDiretoSupabase(String nomeAntigo, String novoNome) throws Exception {
@@ -670,7 +744,7 @@ public class SincronizadorSupabase {
             JSONObject mObj = membrosRemotos.getJSONObject(i);
             String uuidM = mObj.optString("id_utilizador", "").trim();
             String emM = limparEmailJson(mObj, "email");
-            if (!uuidM.isEmpty() && !emM.isEmpty() && !emailPorUuid.containsKey(uuidM.toLowerCase(Locale.ROOT))) {
+            if (!uuidM.isEmpty() && !emM.isEmpty()) {
                 emailPorUuid.put(uuidM.toLowerCase(Locale.ROOT), emM);
             }
         }
@@ -694,16 +768,31 @@ public class SincronizadorSupabase {
                         body.put("id_utilizador", uuidAtual);
                         body.put("email", emailAtual);
                         try {
-                            post("membro_equipa", body);
+                            if (tokenSessao != null && !tokenSessao.isEmpty()) {
+                                postComToken("membro_equipa", body, tokenSessao);
+                            } else {
+                                post("membro_equipa", body);
+                            }
                         } catch (Exception ignored) {
                         }
                     } else if (obterEmailMembroRemoto(membrosRemotos, idEqRem, uuidAtual).isEmpty()) {
                         try {
                             JSONObject patchBody = new JSONObject();
                             patchBody.put("email", emailAtual);
-                            patch("membro_equipa",
-                                    "id_equipa=eq." + idEqRem + "&id_utilizador=eq." + encode(uuidAtual),
-                                    patchBody);
+                            if (tokenSessao != null && !tokenSessao.isEmpty()) {
+                                patchComToken(
+                                        "membro_equipa",
+                                        "id_equipa=eq." + idEqRem + "&id_utilizador=eq." + encode(uuidAtual),
+                                        patchBody,
+                                        tokenSessao
+                                );
+                            } else {
+                                patch(
+                                        "membro_equipa",
+                                        "id_equipa=eq." + idEqRem + "&id_utilizador=eq." + encode(uuidAtual),
+                                        patchBody
+                                );
+                            }
                         } catch (Exception ignored) {
                         }
                     }
@@ -713,6 +802,14 @@ public class SincronizadorSupabase {
                 membrosRemotos = getComToken("membro_equipa", "select=id_equipa,id_utilizador,email", tokenLeitura);
             } catch (Exception e) {
                 membrosRemotos = getComToken("membro_equipa", "select=id_equipa,id_utilizador", tokenLeitura);
+            }
+            for (int i = 0; i < membrosRemotos.length(); i++) {
+                JSONObject mObj = membrosRemotos.getJSONObject(i);
+                String uuidM = mObj.optString("id_utilizador", "").trim();
+                String emM = limparEmailJson(mObj, "email");
+                if (!uuidM.isEmpty() && !emM.isEmpty()) {
+                    emailPorUuid.put(uuidM.toLowerCase(Locale.ROOT), emM);
+                }
             }
         }
 
@@ -1204,13 +1301,21 @@ public class SincronizadorSupabase {
     }
 
     public void post(String tabela, JSONObject payload) throws Exception {
+        postComToken(tabela, payload, obterBearerToken());
+    }
+
+    private void postComToken(String tabela, JSONObject payload, String bearer) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela;
-        executarRequisicao("POST", endpoint, payload.toString(), obterBearerToken());
+        executarRequisicao("POST", endpoint, payload.toString(), bearer);
     }
 
     public void patch(String tabela, String query, JSONObject payload) throws Exception {
+        patchComToken(tabela, query, payload, obterBearerToken());
+    }
+
+    private void patchComToken(String tabela, String query, JSONObject payload, String bearer) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela + (query != null && !query.isEmpty() ? "?" + query : "");
-        executarRequisicao("PATCH", endpoint, payload.toString(), obterBearerToken());
+        executarRequisicao("PATCH", endpoint, payload.toString(), bearer);
     }
 
     public void delete(String tabela, String query) throws Exception {
