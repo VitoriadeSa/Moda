@@ -142,6 +142,7 @@ public class LoginActivity extends AppCompatActivity {
             public void onSuccess(String userId, String userEmail) {
                 if (supabaseAuth.getAccessToken() != null) {
                     sessaoManager.definirAccessToken(supabaseAuth.getAccessToken());
+                    sessaoManager.definirRefreshToken(supabaseAuth.getRefreshToken());
                 }
                 String emailFinal = (userEmail != null && !userEmail.trim().isEmpty())
                         ? userEmail.trim().toLowerCase(Locale.ROOT)

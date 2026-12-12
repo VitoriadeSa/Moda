@@ -64,11 +64,10 @@ public class TecidoActivity extends AppCompatActivity {
                                 SeletorProjeto.mensagem(id, projeto, "Tecido"),
                                 Snackbar.LENGTH_LONG).show());
                         DatabaseExecutor.getExecutor().execute(() -> {
-                            if (!sincronizadorSupabase.temInternet()) return;
                             try {
                                 String chaveTecido = tecido.nome != null ? tecido.nome.trim() : "";
                                 if (!chaveTecido.isEmpty()) {
-                                    sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                                    sincronizadorSupabase.alterarAssociacaoOuEnfileirar(
                                             true, projeto.idProjeto, "tecido_projeto", "id_tecido", chaveTecido
                                     );
                                 }

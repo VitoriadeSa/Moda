@@ -386,6 +386,14 @@ public class ColaboracaoActivity extends AppCompatActivity {
                     }
                 }
 
+                if (!jaExiste && (uuidUtilizador == null || uuidUtilizador.isEmpty())) {
+                    // id_utilizador é NOT NULL em membro_equipa
+                    uuidUtilizador = sincronizadorSupabase.obterUuidUtilizadorGuardado(emailUtilizador);
+                    if (uuidUtilizador == null || uuidUtilizador.isEmpty()) {
+                        throw new Exception("Sem sessão Supabase válida. Inicia sessão online e tenta novamente.");
+                    }
+                }
+
                 if (!jaExiste) {
                     JSONObject membro = new JSONObject();
                     membro.put("id_equipa", idEquipaRemotoAlvo);
@@ -632,7 +640,10 @@ public class ColaboracaoActivity extends AppCompatActivity {
     private void registarCriadorEmMembroEquipaSePossivel(String nomeEquipa) {
         try {
             sincronizadorSupabase.garantirMembroAtualNaEquipa(nomeEquipa);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            // Já não é engolido em silêncio: sem membro_equipa a equipa deixa de aparecer após o pull.
+            Log.w(TAG, "Não foi possível registar o criador em membro_equipa: " + e.getMessage());
+            filaPendentes.adicionarEquipaPendente(nomeEquipa);
         }
     }
 

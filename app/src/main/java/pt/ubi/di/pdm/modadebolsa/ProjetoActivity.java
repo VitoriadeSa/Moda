@@ -213,7 +213,8 @@ public class ProjetoActivity extends AppCompatActivity {
 
     private void executarCicloSincronizacao() {
         sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
-            sincronizarProjetoComSupabase();
+            // CORREÇÃO: já não se reenvia aqui o objeto "projeto" (podia estar desatualizado face ao
+            // pull que acabou de correr e repor nome/data antigos no servidor).
             if (sucesso && !isFinishing() && !isDestroyed()) {
                 runOnUiThread(this::carregar);
             }
@@ -226,15 +227,9 @@ public class ProjetoActivity extends AppCompatActivity {
             try {
                 Molde m = db.moldeDao().obterPorId(idMolde);
                 if (m != null && m.pathDocumentoPDF != null && !m.pathDocumentoPDF.trim().isEmpty()) {
-                    String chave = m.pathDocumentoPDF.trim();
-                    if (!temInternet()) {
-                        filaPendentes.adicionarAssociacaoPendente(
-                                false, idProjeto, "molde_projeto", "id_molde", chave
-                        );
-                        return;
-                    }
-                    sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
-                            false, idProjeto, "molde_projeto", "id_molde", chave
+                    // Já enfileira sozinho se estiver offline ou se o envio falhar
+                    sincronizadorSupabase.alterarAssociacaoOuEnfileirar(
+                            false, idProjeto, "molde_projeto", "id_molde", m.pathDocumentoPDF.trim()
                     );
                 }
             } catch (Exception e) {
@@ -273,44 +268,21 @@ public class ProjetoActivity extends AppCompatActivity {
 
     private void sincronizarProjetoComSupabase() {
         DatabaseExecutor.getExecutor().execute(() -> {
-            if (!temInternet() || projeto == null) return;
+            if (projeto == null) return;
+            final String nomeAntigo = nomeAnteriorRemoto != null ? nomeAnteriorRemoto : "";
+            if (!temInternet()) {
+                filaPendentes.adicionarAtualizarProjetoPendente(idProjeto, nomeAntigo);
+                return;
+            }
             try {
-                String nomeAtual = (projeto.nome != null && !projeto.nome.trim().isEmpty())
-                        ? projeto.nome.trim()
-                        : (nomeProjeto != null ? nomeProjeto.trim() : "");
-                if (nomeAtual.isEmpty()) return;
-
-                String dataIso = null;
-                if (projeto.dataEntrega > 0) {
-                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-                    sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-                    dataIso = sdf.format(new Date(projeto.dataEntrega));
-                }
-
-                int idRemoto = encontrarIdProjetoRemoto(nomeAtual, nomeAnteriorRemoto, projeto.idProjeto);
-
-                if (idRemoto > 0) {
-                    JSONObject patchBody = new JSONObject();
-                    patchBody.put("nome", nomeAtual);
-                    if (dataIso != null) {
-                        patchBody.put("data_entrega", dataIso);
-                    }
-                    patchSupabase("projeto", "id_projeto=eq." + idRemoto, patchBody);
-                    nomeAnteriorRemoto = nomeAtual;
-                } else {
-                    JSONObject jsonProjeto = new JSONObject();
-                    jsonProjeto.put("nome", nomeAtual);
-                    if (projeto.idEquipa > 0) {
-                        jsonProjeto.put("id_equipa", projeto.idEquipa);
-                    }
-                    if (dataIso != null) {
-                        jsonProjeto.put("data_entrega", dataIso);
-                    }
-                    postSupabase("projeto", jsonProjeto);
-                    nomeAnteriorRemoto = nomeAtual;
+                // Lê nome e data actuais do Room e envia com o token da sessão (ID remoto da equipa).
+                sincronizadorSupabase.atualizarProjetoDiretoSupabase(idProjeto, nomeAntigo);
+                if (projeto.nome != null && !projeto.nome.trim().isEmpty()) {
+                    nomeAnteriorRemoto = projeto.nome.trim();
                 }
             } catch (Exception e) {
-                Log.e(TAG, "Falha ao gravar projeto na Supabase: " + e.getMessage(), e);
+                Log.e(TAG, "Falha ao gravar projeto na Supabase; a enfileirar: " + e.getMessage(), e);
+                filaPendentes.adicionarAtualizarProjetoPendente(idProjeto, nomeAntigo);
             }
         });
     }

@@ -301,9 +301,8 @@ public class CirculoCoresActivity extends AppCompatActivity {
                     projetoRepository.adicionarCor(cor.idCor, projeto.idProjeto, id -> {
                         naUi(() -> toast(SeletorProjeto.mensagem(id, projeto, "Cor")));
                         DatabaseExecutor.getExecutor().execute(() -> {
-                            if (!temInternet()) return;
                             try {
-                                sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                                sincronizadorSupabase.alterarAssociacaoOuEnfileirar(
                                         true, projeto.idProjeto, "cor_projeto", "id_cor", cor.codigoHex);
                             } catch (Exception e) {
                                 Log.e(TAG, "Erro ao associar cor a projeto: " + e.getMessage(), e);

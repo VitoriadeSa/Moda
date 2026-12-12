@@ -69,13 +69,12 @@ public class MoldeActivity extends AppCompatActivity {
                                 SeletorProjeto.mensagem(id, projeto, "Molde"),
                                 Snackbar.LENGTH_LONG).show());
                         DatabaseExecutor.getExecutor().execute(() -> {
-                            if (!sincronizadorSupabase.temInternet()) return;
                             try {
                                 String chaveMolde = molde.pathDocumentoPDF != null
                                         ? molde.pathDocumentoPDF.trim()
                                         : "";
                                 if (!chaveMolde.isEmpty()) {
-                                    sincronizadorSupabase.alterarAssociacaoDiretoSupabase(
+                                    sincronizadorSupabase.alterarAssociacaoOuEnfileirar(
                                             true, projeto.idProjeto, "molde_projeto", "id_molde", chaveMolde
                                     );
                                 }

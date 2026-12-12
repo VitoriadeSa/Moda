@@ -27,6 +27,7 @@ public class SupabaseAuth {
 
     private static final String PREFS_NAME = "moda_bolso_auth";
     private static final String KEY_ACCESS_TOKEN = "access_token";
+    private static final String KEY_REFRESH_TOKEN = "refresh_token";
     private static final String KEY_USER_ID = "user_id";
     private static final String KEY_USER_EMAIL = "user_email";
     private static final String KEY_USER_NAME = "user_name";
@@ -162,6 +163,12 @@ public class SupabaseAuth {
                     if (!accessToken.isEmpty()) {
                         editor.putString(KEY_ACCESS_TOKEN, accessToken);
                     }
+                    // CORREÇÃO: o refresh token tem de ser guardado, senão o access token
+                    // (que expira ao fim de ~1h) nunca pode ser renovado.
+                    String refreshToken = json.optString("refresh_token", "");
+                    if (!refreshToken.isEmpty()) {
+                        editor.putString(KEY_REFRESH_TOKEN, refreshToken);
+                    }
                     if (nomeGuardado != null && !nomeGuardado.isEmpty()) {
                         editor.putString(KEY_USER_NAME, nomeGuardado);
                     }
@@ -182,6 +189,22 @@ public class SupabaseAuth {
 
     public String getAccessToken() {
         return prefs.getString(KEY_ACCESS_TOKEN, null);
+    }
+
+    public String getRefreshToken() {
+        return prefs.getString(KEY_REFRESH_TOKEN, null);
+    }
+
+    /** Guarda um novo par de tokens (usado após renovar a sessão). */
+    public void guardarSessao(String accessToken, String refreshToken) {
+        SharedPreferences.Editor editor = prefs.edit();
+        if (accessToken != null && !accessToken.trim().isEmpty()) {
+            editor.putString(KEY_ACCESS_TOKEN, accessToken.trim());
+        }
+        if (refreshToken != null && !refreshToken.trim().isEmpty()) {
+            editor.putString(KEY_REFRESH_TOKEN, refreshToken.trim());
+        }
+        editor.apply();
     }
 
     public String getUserId() {

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.util.Base64;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -28,6 +29,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.CaracteristicasTecido;
@@ -59,6 +68,18 @@ public class SincronizadorSupabase {
     private static final String TAG = "SincronizadorSB";
     private static final String SUPABASE_URL = "https://vjqvzvoijendzefjpfbp.supabase.co";
     private static final String SUPABASE_ANON_KEY = "sb_publishable_TTBDalIlfgb0pzXIq5Bnrw_eXrnQgM6";
+
+    /** Serializa sincronização completa e operações directas (evita pull a meio de um envio). */
+    private static final ReentrantLock LOCK = new ReentrantLock();
+    /** Evita dois refresh em simultâneo (o refresh token do Supabase é de uso único). */
+    private static final Object REFRESH_LOCK = new Object();
+
+    private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
+    private static final OkHttpClient HTTP = new OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .build();
 
     public interface SyncCallback {
         void onConcluido(boolean sucesso, String detalhe);
@@ -107,93 +128,121 @@ public class SincronizadorSupabase {
         return null;
     }
 
+    // ------------------------------------------------------------------
+    // Sessão / tokens
+    // ------------------------------------------------------------------
+
+    /** Lê o "exp" do JWT localmente (sem rede). Devolve true se expirou ou expira em < 60 s. */
+    private boolean jwtExpirado(String jwt) {
+        try {
+            String[] partes = jwt.split("\\.");
+            if (partes.length < 2) return true;
+            byte[] dec = Base64.decode(partes[1], Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+            JSONObject payload = new JSONObject(new String(dec, StandardCharsets.UTF_8));
+            long exp = payload.optLong("exp", 0L);
+            if (exp <= 0L) return false;
+            return (System.currentTimeMillis() / 1000L) >= (exp - 60L);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
     private String obterRefreshTokenSeExistir() {
-        try {
-            java.lang.reflect.Method mAuth = supabaseAuth.getClass().getMethod("getRefreshToken");
-            Object val = mAuth.invoke(supabaseAuth);
-            if (val != null && !val.toString().trim().isEmpty()) {
-                return val.toString().trim();
-            }
-        } catch (Exception ignored) {
-        }
-        try {
-            java.lang.reflect.Method mSess = sessaoManager.getClass().getMethod("obterRefreshToken");
-            Object val = mSess.invoke(sessaoManager);
-            if (val != null && !val.toString().trim().isEmpty()) {
-                return val.toString().trim();
-            }
-        } catch (Exception ignored) {
-        }
+        String rt = supabaseAuth.getRefreshToken();
+        if (rt != null && !rt.trim().isEmpty()) return rt.trim();
+        rt = sessaoManager.obterRefreshToken();
+        if (rt != null && !rt.trim().isEmpty()) return rt.trim();
         return null;
     }
 
     private void guardarNovoTokenSessao(String novoAccessToken, String novoRefreshToken) {
         if (novoAccessToken == null || novoAccessToken.trim().isEmpty()) return;
         String tk = novoAccessToken.trim();
-        try {
-            java.lang.reflect.Method mSess = sessaoManager.getClass()
-                    .getMethod("guardarSessao", String.class, String.class);
-            mSess.invoke(sessaoManager, tk, novoRefreshToken);
-        } catch (Exception ignored) {
-        }
-        try {
-            java.lang.reflect.Method mToken = sessaoManager.getClass()
-                    .getMethod("guardarAccessToken", String.class);
-            mToken.invoke(sessaoManager, tk);
-        } catch (Exception ignored) {
-        }
-        try {
-            java.lang.reflect.Method mGuardar = supabaseAuth.getClass()
-                    .getMethod("guardarSessao", String.class, String.class);
-            mGuardar.invoke(supabaseAuth, tk, novoRefreshToken);
-        } catch (Exception ignored) {
+        supabaseAuth.guardarSessao(tk, novoRefreshToken);
+        sessaoManager.definirAccessToken(tk);
+        if (novoRefreshToken != null && !novoRefreshToken.trim().isEmpty()) {
+            sessaoManager.definirRefreshToken(novoRefreshToken.trim());
         }
     }
 
+    /** Renova a sessão com o refresh token. Devolve o novo access token ou null. */
+    private String renovarComRefreshToken() {
+        synchronized (REFRESH_LOCK) {
+            // Outra thread pode já ter renovado entretanto.
+            String atual = obterTokenSessaoSeExistir();
+            if (atual != null && !jwtExpirado(atual)) return atual;
+
+            String refreshToken = obterRefreshTokenSeExistir();
+            if (refreshToken == null || refreshToken.isEmpty()) {
+                Log.w(TAG, "Sem refresh token guardado; é preciso iniciar sessão online outra vez.");
+                return null;
+            }
+            try {
+                URL url = new URL(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+                conn.setRequestProperty("Authorization", "Bearer " + SUPABASE_ANON_KEY);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                JSONObject body = new JSONObject();
+                body.put("refresh_token", refreshToken);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                String corpo = lerResposta(conn, code);
+                conn.disconnect();
+                if (code >= 200 && code < 300) {
+                    JSONObject resp = new JSONObject(corpo);
+                    String novoAccess = resp.optString("access_token", "").trim();
+                    String novoRefresh = resp.optString("refresh_token", refreshToken).trim();
+                    if (!novoAccess.isEmpty()) {
+                        guardarNovoTokenSessao(novoAccess, novoRefresh);
+                        return novoAccess;
+                    }
+                } else {
+                    Log.w(TAG, "Refresh do token falhou: HTTP " + code + " " + corpo);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Não foi possível renovar token: " + e.getMessage());
+            }
+            return null;
+        }
+    }
+
+    /**
+     * Devolve um access token válido (não expirado) ou null se não existir sessão utilizável.
+     * A validade é verificada localmente, sem pedido de rede.
+     */
     public String renovarOuObterTokenValido() {
         String atual = obterTokenSessaoSeExistir();
-        if (atual != null && !atual.isEmpty()) {
-            try {
-                obterUserAuthSupabase(atual);
-                return atual;
-            } catch (Exception ignored) {
-            }
-        }
-        String refreshToken = obterRefreshTokenSeExistir();
-        if (refreshToken == null || refreshToken.isEmpty()) {
+        if (atual != null && !atual.isEmpty() && !jwtExpirado(atual)) {
             return atual;
         }
-        try {
-            URL url = new URL(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token");
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(8000);
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-            conn.setRequestProperty("Authorization", "Bearer " + SUPABASE_ANON_KEY);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setDoOutput(true);
-            JSONObject body = new JSONObject();
-            body.put("refresh_token", refreshToken);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-            }
-            int code = conn.getResponseCode();
-            String corpo = lerResposta(conn, code);
-            conn.disconnect();
-            if (code >= 200 && code < 300) {
-                JSONObject resp = new JSONObject(corpo);
-                String novoAccess = resp.optString("access_token", "").trim();
-                String novoRefresh = resp.optString("refresh_token", refreshToken).trim();
-                if (!novoAccess.isEmpty()) {
-                    guardarNovoTokenSessao(novoAccess, novoRefresh);
-                    return novoAccess;
-                }
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Não foi possível renovar token: " + e.getMessage());
+        return renovarComRefreshToken();
+    }
+
+    /** Token do utilizador autenticado, ou a chave anónima se não houver sessão válida. */
+    private String obterTokenSessaoOuAnon() {
+        String t = renovarOuObterTokenValido();
+        if (t != null && !t.isEmpty()) return t;
+        Log.w(TAG, "Sem sessão Supabase válida; a usar a chave anónima.");
+        return SUPABASE_ANON_KEY;
+    }
+
+    /** UUID guardado no login, se pertencer ao mesmo e-mail (ou se o e-mail for desconhecido). */
+    public String obterUuidUtilizadorGuardado(String email) {
+        String uid = supabaseAuth.getUserId();
+        String em = supabaseAuth.getUserEmail();
+        if (uid == null || uid.trim().isEmpty()) return "";
+        if (email == null || email.trim().isEmpty()
+                || (em != null && email.trim().equalsIgnoreCase(em.trim()))) {
+            return uid.trim();
         }
-        return atual;
+        return "";
     }
 
     public FilaPendentes.OperacaoSender criarOperacaoSender() {
@@ -260,6 +309,16 @@ public class SincronizadorSupabase {
                         adicionar, idProjeto, tabelaAssociacao, colunaFilho, chaveLocal
                 );
             }
+
+            @Override
+            public void atualizarProjeto(int idProjeto, String nomeAntigo) throws Exception {
+                atualizarProjetoDiretoSupabase(idProjeto, nomeAntigo);
+            }
+
+            @Override
+            public void atualizarFavorito(String tabela, String chave, boolean favorito) throws Exception {
+                atualizarFavoritoDiretoSupabase(tabela, chave, favorito);
+            }
         };
     }
 
@@ -273,39 +332,68 @@ public class SincronizadorSupabase {
                 return;
             }
 
+            // 1) Enviar primeiro tudo o que está pendente (FORA do LOCK do sincronizador: a ordem de
+            //    locks tem de ser sempre fila -> sincronizador, para não haver deadlock).
+            //    Se falhar NÃO fazemos o pull: ele sobrescreveria (ou apagaria) alterações locais
+            //    que ainda não chegaram ao servidor.
             try {
-                try {
-                    filaPendentes.processarPendentes(criarOperacaoSender());
-                } catch (Exception eFila) {
-                    Log.w(TAG, "Aviso ao processar fila de pendentes: " + eFila.getMessage());
-                }
-
-                sincronizarCategorias();
-                sincronizarCaracteristicasTecido();
-                sincronizarTecidos();
-                sincronizarMoldes();
-                sincronizarCores();
-                sincronizarEquipasEMembros();
-
-                sincronizarProjetos();
-                sincronizarItens();
-                sincronizarAssociacoesProjeto();
-
-                Log.d(TAG, "Sincronização completa concluída.");
+                filaPendentes.processarPendentes(criarOperacaoSender());
+            } catch (Exception eFila) {
+                String erroFila = eFila.getMessage() != null ? eFila.getMessage() : eFila.getClass().getSimpleName();
+                Log.e(TAG, "Fila de pendentes falhou; pull cancelado: " + erroFila, eFila);
                 if (callback != null) {
-                    callback.onConcluido(true, "Sincronizado");
+                    callback.onConcluido(false, "Há alterações por enviar: " + erroFila);
+                }
+                return;
+            }
+
+            boolean sucesso = false;
+            String detalhe;
+            LOCK.lock();
+            try {
+                if (filaPendentes.temPendentes()) {
+                    // Entrou alguma operação enquanto esperávamos pelo LOCK
+                    detalhe = "Há alterações por enviar";
+                } else {
+                    sincronizarCategorias();
+                    sincronizarCaracteristicasTecido();
+                    sincronizarTecidos();
+                    sincronizarMoldes();
+                    sincronizarCores();
+                    sincronizarEquipasEMembros();
+
+                    sincronizarProjetos();
+                    sincronizarItens();
+                    sincronizarAssociacoesProjeto();
+
+                    Log.d(TAG, "Sincronização completa concluída.");
+                    sucesso = true;
+                    detalhe = "Sincronizado";
                 }
             } catch (Exception e) {
                 String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 Log.e(TAG, "Falha na sincronização: " + msg, e);
-                if (callback != null) {
-                    callback.onConcluido(false, msg);
-                }
+                detalhe = msg;
+            } finally {
+                LOCK.unlock();
+            }
+
+            if (callback != null) {
+                callback.onConcluido(sucesso, detalhe);
             }
         });
     }
 
     public void enviarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
+        LOCK.lock();
+        try {
+            enviarEquipaDiretoSupabaseInterno(nomeEquipa);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void enviarEquipaDiretoSupabaseInterno(String nomeEquipa) throws Exception {
         if (nomeEquipa == null || nomeEquipa.trim().isEmpty()) return;
         String nomeLimpo = nomeEquipa.trim();
         JSONArray existentes = get("equipa", "select=id_equipa,nome&nome=eq." + encode(nomeLimpo));
@@ -317,91 +405,118 @@ public class SincronizadorSupabase {
         garantirMembroAtualNaEquipa(nomeLimpo);
     }
 
-    public void garantirMembroAtualNaEquipa(String nomeEquipa) {
+    public void garantirMembroAtualNaEquipa(String nomeEquipa) throws Exception {
         if (nomeEquipa == null || nomeEquipa.trim().isEmpty()) return;
+        LOCK.lock();
         try {
-            String uuid = "";
-            String email = "";
+            garantirMembroAtualNaEquipaInterno(nomeEquipa.trim());
+        } finally {
+            LOCK.unlock();
+        }
+    }
 
-            String token = renovarOuObterTokenValido();
-            if (token != null && !token.isEmpty()) {
-                try {
-                    JSONObject userObj = obterUserAuthSupabase(token);
-                    uuid = userObj.optString("id", "").trim();
-                    email = limparEmailJson(userObj, "email");
-                } catch (Exception ignored) {
-                }
+    private void garantirMembroAtualNaEquipaInterno(String nomeEquipa) throws Exception {
+        String uuid = "";
+        String email = "";
+
+        String token = renovarOuObterTokenValido();
+        if (token != null && !token.isEmpty()) {
+            try {
+                JSONObject userObj = obterUserAuthSupabase(token);
+                uuid = userObj.optString("id", "").trim();
+                email = limparEmailJson(userObj, "email");
+            } catch (Exception e) {
+                Log.w(TAG, "/auth/v1/user falhou: " + e.getMessage());
             }
+        }
 
-            int idAtivo = sessaoManager.obterUtilizadorAtivo();
-            if (idAtivo != -1) {
-                Utilizador uLocal = db.utilizadorDao().obterPorId(idAtivo);
-                if (uLocal != null && email.isEmpty() && emailValido(uLocal.email)) {
-                    email = uLocal.email.trim();
-                }
+        int idAtivo = sessaoManager.obterUtilizadorAtivo();
+        if (idAtivo != -1) {
+            Utilizador uLocal = db.utilizadorDao().obterPorId(idAtivo);
+            if (uLocal != null && email.isEmpty() && emailValido(uLocal.email)) {
+                email = uLocal.email.trim();
             }
+        }
 
-            if (uuid.isEmpty() && !email.isEmpty()) {
-                JSONArray membrosComEmail = get("membro_equipa", "select=id_utilizador,email&email=eq." + encode(email));
-                for (int i = 0; i < membrosComEmail.length(); i++) {
-                    String u = membrosComEmail.getJSONObject(i).optString("id_utilizador", "").trim();
-                    if (!u.isEmpty()) {
-                        uuid = u;
-                        break;
-                    }
-                }
-            }
+        // UUID guardado no login (não precisa de rede nem de token válido)
+        if (uuid.isEmpty()) {
+            uuid = obterUuidUtilizadorGuardado(email);
+        }
 
-            if (uuid.isEmpty() && email.isEmpty()) return;
-
-            JSONArray eqs = get("equipa", "select=id_equipa,nome&nome=eq." + encode(nomeEquipa.trim()));
-            if (eqs.length() == 0) return;
-            int idEqRem = eqs.getJSONObject(0).optInt("id_equipa", -1);
-            if (idEqRem <= 0) return;
-
-            JSONArray membros = get("membro_equipa", "select=id_equipa,id_utilizador,email&id_equipa=eq." + idEqRem);
-            boolean jaExiste = false;
-            for (int i = 0; i < membros.length(); i++) {
-                JSONObject m = membros.getJSONObject(i);
-                String uidM = m.optString("id_utilizador", "").trim();
-                String emM = limparEmailJson(m, "email");
-                if ((!uuid.isEmpty() && uuid.equalsIgnoreCase(uidM))
-                        || (!email.isEmpty() && email.equalsIgnoreCase(emM))) {
-                    jaExiste = true;
+        if (uuid.isEmpty() && !email.isEmpty()) {
+            JSONArray membrosComEmail = get("membro_equipa", "select=id_utilizador,email&email=eq." + encode(email));
+            for (int i = 0; i < membrosComEmail.length(); i++) {
+                String u = membrosComEmail.getJSONObject(i).optString("id_utilizador", "").trim();
+                if (!u.isEmpty()) {
+                    uuid = u;
                     break;
                 }
             }
+        }
 
-            if (!jaExiste) {
-                JSONObject body = new JSONObject();
-                body.put("id_equipa", idEqRem);
-                if (!uuid.isEmpty()) {
-                    body.put("id_utilizador", uuid);
-                }
-                if (!email.isEmpty()) {
-                    body.put("email", email);
-                }
-                try {
-                    post("membro_equipa", body);
-                } catch (Exception ignored) {
-                }
-            } else if (!email.isEmpty()) {
-                String filtro = !uuid.isEmpty()
-                        ? "id_equipa=eq." + idEqRem + "&id_utilizador=eq." + encode(uuid)
-                        : "id_equipa=eq." + idEqRem + "&email=eq." + encode(email);
-                JSONObject patchBody = new JSONObject();
-                patchBody.put("email", email);
-                try {
-                    patch("membro_equipa", filtro, patchBody);
-                } catch (Exception ignored) {
+        // CORREÇÃO: id_utilizador é NOT NULL em membro_equipa. Sem UUID não se insere nada;
+        // lança-se erro para a operação ficar na fila e ser repetida quando houver sessão.
+        if (uuid.isEmpty()) {
+            throw new Exception("Sem sessão Supabase válida (uuid vazio): inicia sessão online para ligar a equipa ao teu utilizador");
+        }
+
+        JSONArray eqs = get("equipa", "select=id_equipa,nome&nome=eq." + encode(nomeEquipa));
+        if (eqs.length() == 0) {
+            Log.w(TAG, "Equipa remota '" + nomeEquipa + "' não encontrada ao garantir membro.");
+            return;
+        }
+        int idEqRem = eqs.getJSONObject(0).optInt("id_equipa", -1);
+        if (idEqRem <= 0) return;
+
+        JSONArray membros = get("membro_equipa", "select=id_equipa,id_utilizador,email&id_equipa=eq." + idEqRem);
+        boolean jaExiste = false;
+        for (int i = 0; i < membros.length(); i++) {
+            JSONObject m = membros.getJSONObject(i);
+            String uidM = m.optString("id_utilizador", "").trim();
+            String emM = limparEmailJson(m, "email");
+            if (uuid.equalsIgnoreCase(uidM) || (!email.isEmpty() && email.equalsIgnoreCase(emM))) {
+                jaExiste = true;
+                break;
+            }
+        }
+
+        if (!jaExiste) {
+            JSONObject body = new JSONObject();
+            body.put("id_equipa", idEqRem);
+            body.put("id_utilizador", uuid);
+            if (!email.isEmpty()) {
+                body.put("email", email);
+            }
+            try {
+                post("membro_equipa", body);
+            } catch (Exception e) {
+                String msg = e.getMessage() != null ? e.getMessage() : "";
+                if (!msg.contains("HTTP 409")) {
+                    throw e; // já não é engolido: a fila volta a tentar
                 }
             }
-        } catch (Exception e) {
-            Log.w(TAG, "Aviso ao garantir membro_equipa: " + e.getMessage());
+        } else if (!email.isEmpty()) {
+            try {
+                JSONObject patchBody = new JSONObject();
+                patchBody.put("email", email);
+                patch("membro_equipa",
+                        "id_equipa=eq." + idEqRem + "&id_utilizador=eq." + encode(uuid), patchBody);
+            } catch (Exception e) {
+                Log.w(TAG, "Não foi possível actualizar o e-mail do membro: " + e.getMessage());
+            }
         }
     }
 
     public void editarEquipaDiretoSupabase(String nomeAntigo, String novoNome) throws Exception {
+        LOCK.lock();
+        try {
+            editarEquipaDiretoSupabaseInterno(nomeAntigo, novoNome);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void editarEquipaDiretoSupabaseInterno(String nomeAntigo, String novoNome) throws Exception {
         String antigoLimpo = nomeAntigo != null ? nomeAntigo.trim() : "";
         String novoLimpo = novoNome != null ? novoNome.trim() : "";
         if (novoLimpo.isEmpty()) return;
@@ -449,10 +564,28 @@ public class SincronizadorSupabase {
     }
 
     public void eliminarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
+        LOCK.lock();
+        try {
+            eliminarEquipaDiretoSupabaseInterno(nomeEquipa);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void eliminarEquipaDiretoSupabaseInterno(String nomeEquipa) throws Exception {
         delete("equipa", "nome=eq." + encode(nomeEquipa));
     }
 
     public void enviarProjetoDiretoSupabase(int idEquipaLocal, String nomeProjeto) throws Exception {
+        LOCK.lock();
+        try {
+            enviarProjetoDiretoSupabaseInterno(idEquipaLocal, nomeProjeto);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void enviarProjetoDiretoSupabaseInterno(int idEquipaLocal, String nomeProjeto) throws Exception {
         int idEquipaRemoto = resolverIdEquipaRemotoPorLocal(idEquipaLocal);
         if (idEquipaRemoto <= 0) {
             Equipa eLocal = db.equipaDao().obterPorId(idEquipaLocal);
@@ -471,6 +604,15 @@ public class SincronizadorSupabase {
     }
 
     public void editarProjetoDiretoSupabase(int idEquipaLocal, String nomeAntigo, String novoNome) throws Exception {
+        LOCK.lock();
+        try {
+            editarProjetoDiretoSupabaseInterno(idEquipaLocal, nomeAntigo, novoNome);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void editarProjetoDiretoSupabaseInterno(int idEquipaLocal, String nomeAntigo, String novoNome) throws Exception {
         String antigoLimpo = nomeAntigo != null ? nomeAntigo.trim() : "";
         String novoLimpo = novoNome != null ? novoNome.trim() : "";
         if (novoLimpo.isEmpty()) return;
@@ -526,6 +668,15 @@ public class SincronizadorSupabase {
     }
 
     public void eliminarProjetoDiretoSupabase(int idEquipaLocal, String nomeProjeto) throws Exception {
+        LOCK.lock();
+        try {
+            eliminarProjetoDiretoSupabaseInterno(idEquipaLocal, nomeProjeto);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void eliminarProjetoDiretoSupabaseInterno(int idEquipaLocal, String nomeProjeto) throws Exception {
         int idEquipaRemoto = resolverIdEquipaRemotoPorLocal(idEquipaLocal);
         String filtro = "nome=eq." + encode(nomeProjeto);
         if (idEquipaRemoto > 0) {
@@ -556,6 +707,15 @@ public class SincronizadorSupabase {
     }
 
     public void enviarItemDiretoSupabase(int idProjetoLocal, String conteudo, boolean concluido) throws Exception {
+        LOCK.lock();
+        try {
+            enviarItemDiretoSupabaseInterno(idProjetoLocal, conteudo, concluido);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void enviarItemDiretoSupabaseInterno(int idProjetoLocal, String conteudo, boolean concluido) throws Exception {
         int idProjetoRemoto = assegurarProjetoRemotoOuIgnorarOrfao(idProjetoLocal);
         if (idProjetoRemoto <= 0) return;
         JSONObject body = new JSONObject();
@@ -566,6 +726,15 @@ public class SincronizadorSupabase {
     }
 
     public void editarItemDiretoSupabase(int idProjetoLocal, String conteudoAntigo, String novoConteudo) throws Exception {
+        LOCK.lock();
+        try {
+            editarItemDiretoSupabaseInterno(idProjetoLocal, conteudoAntigo, novoConteudo);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void editarItemDiretoSupabaseInterno(int idProjetoLocal, String conteudoAntigo, String novoConteudo) throws Exception {
         int idProjetoRemoto = assegurarProjetoRemotoOuIgnorarOrfao(idProjetoLocal);
         if (idProjetoRemoto <= 0) return;
         String filtro = (conteudoAntigo != null && !conteudoAntigo.trim().isEmpty()) ? conteudoAntigo : novoConteudo;
@@ -575,6 +744,15 @@ public class SincronizadorSupabase {
     }
 
     public void atualizarConcluidoItemDiretoSupabase(int idProjetoLocal, String conteudo, boolean concluido) throws Exception {
+        LOCK.lock();
+        try {
+            atualizarConcluidoItemDiretoSupabaseInterno(idProjetoLocal, conteudo, concluido);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void atualizarConcluidoItemDiretoSupabaseInterno(int idProjetoLocal, String conteudo, boolean concluido) throws Exception {
         int idProjetoRemoto = assegurarProjetoRemotoOuIgnorarOrfao(idProjetoLocal);
         if (idProjetoRemoto <= 0) return;
         JSONObject body = new JSONObject();
@@ -583,12 +761,36 @@ public class SincronizadorSupabase {
     }
 
     public void eliminarItemDiretoSupabase(int idProjetoLocal, String conteudo) throws Exception {
+        LOCK.lock();
+        try {
+            eliminarItemDiretoSupabaseInterno(idProjetoLocal, conteudo);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void eliminarItemDiretoSupabaseInterno(int idProjetoLocal, String conteudo) throws Exception {
         int idProjetoRemoto = assegurarProjetoRemotoOuIgnorarOrfao(idProjetoLocal);
         if (idProjetoRemoto <= 0) return;
         delete("item", "id_projeto=eq." + idProjetoRemoto + "&conteudo=eq." + encode(conteudo));
     }
 
     public void alterarAssociacaoDiretoSupabase(
+            boolean adicionar,
+            int idProjetoLocal,
+            String tabelaAssociacao,
+            String colunaFilho,
+            String chaveLocal
+    ) throws Exception {
+        LOCK.lock();
+        try {
+            alterarAssociacaoDiretoSupabaseInterno(adicionar, idProjetoLocal, tabelaAssociacao, colunaFilho, chaveLocal);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private void alterarAssociacaoDiretoSupabaseInterno(
             boolean adicionar,
             int idProjetoLocal,
             String tabelaAssociacao,
@@ -956,6 +1158,10 @@ public class SincronizadorSupabase {
             }
         }
 
+        if (uuidAtual == null || uuidAtual.isEmpty()) {
+            uuidAtual = obterUuidUtilizadorGuardado(emailAtual);
+        }
+
         if (emailAtual != null && !emailAtual.isEmpty()) {
             Utilizador porEmail = utilizadorDao.obterPorEmail(emailAtual);
             if (porEmail == null) {
@@ -1010,17 +1216,24 @@ public class SincronizadorSupabase {
                         }
                     }
                     if (!jaTemMembro) {
-                        JSONObject body = new JSONObject();
-                        body.put("id_equipa", idEqRem);
-                        if (uuidAtual != null && !uuidAtual.isEmpty()) {
+                        if (uuidAtual == null || uuidAtual.isEmpty()) {
+                            // id_utilizador é NOT NULL: sem UUID não há inserção possível
+                            Log.w(TAG, "Sem UUID; não é possível ligar a equipa remota " + idEqRem + " ao utilizador.");
+                        } else {
+                            JSONObject body = new JSONObject();
+                            body.put("id_equipa", idEqRem);
                             body.put("id_utilizador", uuidAtual);
-                        }
-                        if (emailAtual != null && !emailAtual.isEmpty()) {
-                            body.put("email", emailAtual);
-                        }
-                        try {
-                            post("membro_equipa", body);
-                        } catch (Exception ignored) {
+                            if (emailAtual != null && !emailAtual.isEmpty()) {
+                                body.put("email", emailAtual);
+                            }
+                            try {
+                                post("membro_equipa", body);
+                            } catch (Exception ePost) {
+                                String msgPost = ePost.getMessage() != null ? ePost.getMessage() : "";
+                                if (!msgPost.contains("HTTP 409")) {
+                                    Log.w(TAG, "Falha ao inserir membro_equipa: " + msgPost);
+                                }
+                            }
                         }
                     }
                 }
@@ -1436,6 +1649,119 @@ public class SincronizadorSupabase {
         }
     }
 
+    /**
+     * Associa/desassocia e, se não houver rede ou o envio falhar, guarda na fila.
+     * (Antes, MoldeActivity/TecidoActivity/CirculoCoresActivity perdiam a associação
+     * quando estavam offline, e o pull seguinte removia-a localmente.)
+     */
+    public void alterarAssociacaoOuEnfileirar(
+            boolean adicionar, int idProjetoLocal, String tabela, String colunaFilho, String chave) {
+        if (chave == null || chave.trim().isEmpty()) return;
+        String k = chave.trim();
+        if (!temInternet()) {
+            filaPendentes.adicionarAssociacaoPendente(adicionar, idProjetoLocal, tabela, colunaFilho, k);
+            return;
+        }
+        try {
+            alterarAssociacaoDiretoSupabase(adicionar, idProjetoLocal, tabela, colunaFilho, k);
+        } catch (Exception e) {
+            Log.e(TAG, "Erro em " + tabela + "; a enfileirar: " + e.getMessage(), e);
+            filaPendentes.adicionarAssociacaoPendente(adicionar, idProjetoLocal, tabela, colunaFilho, k);
+        }
+    }
+
+    private String formatarDataIso(long millis) {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return sdf.format(new Date(millis));
+    }
+
+    /** Envia nome + data de entrega actuais (lidos do Room) de um projeto; cria-o se não existir. */
+    public void atualizarProjetoDiretoSupabase(int idProjetoLocal, String nomeAntigo) throws Exception {
+        LOCK.lock();
+        try {
+            Projeto p = db.projetoDao().obterPorId(idProjetoLocal);
+            if (p == null || p.nome == null || p.nome.trim().isEmpty()) return;
+            String nomeAtual = p.nome.trim();
+            String antigoLimpo = nomeAntigo != null ? nomeAntigo.trim() : "";
+
+            int idEquipaRemoto = resolverIdEquipaRemotoPorLocal(p.idEquipa);
+            if (idEquipaRemoto <= 0) {
+                Equipa eLocal = db.equipaDao().obterPorId(p.idEquipa);
+                if (eLocal != null && eLocal.nome != null && !eLocal.nome.trim().isEmpty()) {
+                    enviarEquipaDiretoSupabase(eLocal.nome.trim());
+                    idEquipaRemoto = resolverIdEquipaRemotoPorLocal(p.idEquipa);
+                }
+            }
+            if (idEquipaRemoto <= 0) {
+                throw new Exception("id_equipa remoto não encontrado para idLocal=" + p.idEquipa);
+            }
+
+            // Procura só dentro da equipa (antes procurava o nome em TODAS as equipas)
+            JSONArray remotos = get("projeto", "select=id_projeto,nome&id_equipa=eq." + idEquipaRemoto);
+            int idRemoto = -1;
+            for (int i = 0; i < remotos.length() && idRemoto <= 0; i++) {
+                JSONObject o = remotos.getJSONObject(i);
+                if (nomeAtual.equalsIgnoreCase(o.optString("nome", "").trim())) {
+                    idRemoto = o.optInt("id_projeto", -1);
+                }
+            }
+            if (idRemoto <= 0 && !antigoLimpo.isEmpty()) {
+                for (int i = 0; i < remotos.length() && idRemoto <= 0; i++) {
+                    JSONObject o = remotos.getJSONObject(i);
+                    if (antigoLimpo.equalsIgnoreCase(o.optString("nome", "").trim())) {
+                        idRemoto = o.optInt("id_projeto", -1);
+                    }
+                }
+            }
+
+            JSONObject body = new JSONObject();
+            body.put("nome", nomeAtual);
+            if (p.dataEntrega > 0) {
+                body.put("data_entrega", formatarDataIso(p.dataEntrega));
+            }
+            if (idRemoto > 0) {
+                patch("projeto", "id_projeto=eq." + idRemoto, body);
+            } else {
+                body.put("id_equipa", idEquipaRemoto); // ID REMOTO da equipa (antes enviava o ID local)
+                post("projeto", body);
+            }
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    /**
+     * Envia o favorito de um tecido (chave = nome), molde (chave = path_documento_pdf)
+     * ou cor (chave = codigo_hex).
+     */
+    public void atualizarFavoritoDiretoSupabase(String tabela, String chave, boolean favorito) throws Exception {
+        if (tabela == null || chave == null || chave.trim().isEmpty()) return;
+        LOCK.lock();
+        try {
+            String assoc;
+            String colunaId;
+            switch (tabela) {
+                case "tecido": assoc = "tecido_projeto"; colunaId = "id_tecido"; break;
+                case "molde":  assoc = "molde_projeto";  colunaId = "id_molde";  break;
+                case "cor":    assoc = "cor_projeto";    colunaId = "id_cor";    break;
+                default:
+                    Log.w(TAG, "Tabela desconhecida para favorito: " + tabela);
+                    return;
+            }
+            int idRemoto = resolverIdFilhoRemoto(assoc, chave.trim());
+            if (idRemoto <= 0) {
+                Log.w(TAG, "Favorito: registo remoto não encontrado em " + tabela + " (" + chave + ")");
+                return;
+            }
+            JSONObject body = new JSONObject();
+            body.put("favorito", favorito);
+            patch(tabela, colunaId + "=eq." + idRemoto, body);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
     private int resolverIdEquipaRemotoPorLocal(int idEquipaLocal) throws Exception {
         Equipa eLocal = db.equipaDao().obterPorId(idEquipaLocal);
         JSONArray remotos = get("equipa", "select=id_equipa,nome");
@@ -1592,7 +1918,8 @@ public class SincronizadorSupabase {
     }
 
     private JSONArray get(String tabela, String query) throws Exception {
-        return getComToken(tabela, query, obterBearerToken());
+        String endpoint = SUPABASE_URL + "/rest/v1/" + tabela + (query != null && !query.isEmpty() ? "?" + query : "");
+        return new JSONArray(executarComSessao("GET", endpoint, null));
     }
 
     private JSONArray getComToken(String tabela, String query, String bearer) throws Exception {
@@ -1601,53 +1928,80 @@ public class SincronizadorSupabase {
     }
 
     public void post(String tabela, JSONObject payload) throws Exception {
-        postComToken(tabela, payload, obterBearerToken());
-    }
-
-    private void postComToken(String tabela, JSONObject payload, String bearer) throws Exception {
-        String endpoint = SUPABASE_URL + "/rest/v1/" + tabela;
-        executarRequisicao("POST", endpoint, payload.toString(), bearer);
+        executarComSessao("POST", SUPABASE_URL + "/rest/v1/" + tabela, payload.toString());
     }
 
     public void patch(String tabela, String query, JSONObject payload) throws Exception {
-        patchComToken(tabela, query, payload, obterBearerToken());
-    }
-
-    private void patchComToken(String tabela, String query, JSONObject payload, String bearer) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela + (query != null && !query.isEmpty() ? "?" + query : "");
-        executarRequisicao("PATCH", endpoint, payload.toString(), bearer);
+        executarComSessao("PATCH", endpoint, payload.toString());
     }
 
     public void delete(String tabela, String query) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela + (query != null && !query.isEmpty() ? "?" + query : "");
-        executarRequisicao("DELETE", endpoint, null, obterBearerToken());
+        executarComSessao("DELETE", endpoint, null);
+    }
+
+    /**
+     * Executa o pedido com o token do utilizador autenticado (renovado se necessário).
+     * Se o servidor rejeitar o token (401) repete uma vez com a chave anónima.
+     */
+    private String executarComSessao(String metodo, String endpoint, String bodyJson) throws Exception {
+        String token = obterTokenSessaoOuAnon();
+        try {
+            return executarRequisicao(metodo, endpoint, bodyJson, token);
+        } catch (Exception e) {
+            String m = e.getMessage() != null ? e.getMessage() : "";
+            if (!SUPABASE_ANON_KEY.equals(token) && m.startsWith("HTTP 401")) {
+                Log.w(TAG, "Token de sessão rejeitado (401); a repetir com a chave anónima.");
+                return executarRequisicao(metodo, endpoint, bodyJson, SUPABASE_ANON_KEY);
+            }
+            throw e;
+        }
     }
 
     private String executarRequisicao(String metodo, String endpoint, String bodyJson, String bearer) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
-        conn.setRequestMethod(metodo);
-        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + bearer);
-        conn.setRequestProperty("Accept", "application/json");
-        if (bodyJson != null) {
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Prefer", "return=minimal");
-            conn.setDoOutput(true);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(bodyJson.getBytes(StandardCharsets.UTF_8));
+        Request.Builder rb = new Request.Builder()
+                .url(endpoint)
+                .header("apikey", SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer " + bearer)
+                .header("Accept", "application/json");
+
+        RequestBody corpoReq = bodyJson != null ? RequestBody.create(bodyJson, JSON_MEDIA) : null;
+        switch (metodo) {
+            case "POST":
+                rb.header("Prefer", "return=minimal");
+                rb.post(corpoReq != null ? corpoReq : RequestBody.create("", JSON_MEDIA));
+                break;
+            case "PATCH":
+                // return=representation devolve as linhas afectadas -> permite detectar "0 linhas"
+                rb.header("Prefer", "return=representation");
+                rb.patch(corpoReq != null ? corpoReq : RequestBody.create("{}", JSON_MEDIA));
+                break;
+            case "DELETE":
+                rb.header("Prefer", "return=representation");
+                rb.delete();
+                break;
+            default:
+                rb.get();
+                break;
+        }
+
+        try (Response resp = HTTP.newCall(rb.build()).execute()) {
+            int code = resp.code();
+            String corpo = resp.body() != null ? resp.body().string() : "";
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code + " (" + metodo + " " + endpoint + "): " + corpo);
             }
-        } else if ("DELETE".equals(metodo)) {
-            conn.setRequestProperty("Prefer", "return=minimal");
+            if (("PATCH".equals(metodo) || "DELETE".equals(metodo)) && corpo.trim().equals("[]")) {
+                if ("PATCH".equals(metodo)) {
+                    // Antes isto passava por sucesso (204) mesmo sem alterar nada.
+                    throw new Exception("HTTP 404 (" + metodo + " " + endpoint
+                            + "): 0 linhas afectadas (registo inexistente ou bloqueado por RLS)");
+                }
+                Log.w(TAG, "DELETE não afectou nenhuma linha (já não existia ou RLS): " + endpoint);
+            }
+            return corpo;
         }
-        int code = conn.getResponseCode();
-        String corpo = lerResposta(conn, code);
-        conn.disconnect();
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + " (" + metodo + " " + endpoint + "): " + corpo);
-        }
-        return corpo;
     }
 
     private String lerResposta(HttpURLConnection conn, int code) throws IOException {
