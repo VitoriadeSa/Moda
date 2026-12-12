@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
@@ -36,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Cor;
+import pt.ubi.di.pdm.modadebolsa.data.Projeto;
 import pt.ubi.di.pdm.modadebolsa.data.repository.CorRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
 import pt.ubi.di.pdm.modadebolsa.data.repository.ProjetoRepository;
@@ -125,6 +127,20 @@ public class CirculoCoresActivity extends AppCompatActivity {
         super.onResume();
         carregarCores();
         sincronizarCores();
+    }
+
+    public static String construirLinkConviteWhatsApp(int idEquipa, String nomeEquipa) {
+        Uri.Builder builder = new Uri.Builder()
+                .scheme("https")
+                .authority("vitoriadesa.github.io")
+                .appendPath("Moda")
+                .appendPath("convite.html")
+                .appendQueryParameter("equipa", String.valueOf(idEquipa));
+
+        if (nomeEquipa != null && !nomeEquipa.trim().isEmpty()) {
+            builder.appendQueryParameter("nome", nomeEquipa.trim());
+        }
+        return builder.build().toString();
     }
 
     private Set<String> obterOcultasRoda() {
@@ -358,9 +374,41 @@ public class CirculoCoresActivity extends AppCompatActivity {
         }
         final boolean todas = escolhidas.size() == listaAtual.size();
 
-        Dialogos.confirmar(this, "Eliminar cores",
-                "Queres eliminar " + escolhidas.size() + " cor(es)?",
-                () -> executarEliminacao(escolhidas, todas));
+        DatabaseExecutor.getExecutor().execute(() -> {
+            boolean associada = algumaCorAssociadaAProjeto(escolhidas);
+            naUi(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                String titulo = associada ? "Cor associada a projeto" : "Eliminar cores";
+                String mensagem = associada
+                        ? "Esta cor está associada a um projeto. Eliminá-la irá desassociá-la. Pretende continuar?"
+                        : "Queres eliminar " + escolhidas.size() + " cor(es)?";
+
+                Dialogos.confirmar(this, titulo, mensagem,
+                        () -> executarEliminacao(escolhidas, todas));
+            });
+        });
+    }
+
+    private boolean algumaCorAssociadaAProjeto(List<Cor> escolhidas) {
+        if (db == null || escolhidas == null || escolhidas.isEmpty()) return false;
+        List<Projeto> projetos = db.projetoDao().obterTodos();
+        if (projetos == null || projetos.isEmpty()) return false;
+
+        for (Projeto p : projetos) {
+            List<Cor> coresProjeto = db.projetoDao().obterCores(p.idProjeto);
+            if (coresProjeto == null) continue;
+            for (Cor cp : coresProjeto) {
+                for (Cor escolhida : escolhidas) {
+                    boolean mesmoId = cp.idCor > 0 && cp.idCor == escolhida.idCor;
+                    boolean mesmoHex = cp.codigoHex != null && escolhida.codigoHex != null
+                            && cp.codigoHex.trim().equalsIgnoreCase(escolhida.codigoHex.trim());
+                    if (mesmoId || mesmoHex) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private void executarEliminacao(List<Cor> escolhidas, boolean todas) {
@@ -390,6 +438,16 @@ public class CirculoCoresActivity extends AppCompatActivity {
                 aSincronizar.set(false);
                 naUi(() -> toast("Não foi possível eliminar as cores. Tenta novamente."));
                 return;
+            }
+
+            // Garante desassociação local nos projetos onde as cores apagadas estavam ligadas
+            List<Projeto> projetos = db != null ? db.projetoDao().obterTodos() : null;
+            if (projetos != null) {
+                for (Projeto p : projetos) {
+                    for (Integer idApagado : apagadas) {
+                        db.projetoDao().removerCorProjeto(p.idProjeto, idApagado);
+                    }
+                }
             }
 
             CorRepository.OnUpdateCallback depois = r -> {

@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -194,6 +195,20 @@ public class ProjetoActivity extends AppCompatActivity {
         idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
         carregar();
         executarCicloSincronizacao();
+    }
+
+    public static String construirLinkConviteWhatsApp(int idEquipa, String nomeEquipa) {
+        Uri.Builder builder = new Uri.Builder()
+                .scheme("https")
+                .authority("vitoriadesa.github.io")
+                .appendPath("Moda")
+                .appendPath("convite.html")
+                .appendQueryParameter("equipa", String.valueOf(idEquipa));
+
+        if (nomeEquipa != null && !nomeEquipa.trim().isEmpty()) {
+            builder.appendQueryParameter("nome", nomeEquipa.trim());
+        }
+        return builder.build().toString();
     }
 
     private void executarCicloSincronizacao() {
