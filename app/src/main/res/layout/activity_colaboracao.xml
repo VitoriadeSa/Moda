@@ -88,21 +88,41 @@
         app:layout_constraintEnd_toEndOf="parent" />
 
     <!-- Logout -->
+
+    <!-- Colar link / convite -->
+
+    <!-- Botão "+" -->
+
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/fabLogout"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="12dp"
+        android:layout_marginBottom="96dp"
         android:contentDescription="Logout"
         app:backgroundTint="#7D58A8"
         app:fabSize="mini"
-        app:srcCompat="@drawable/ic_logout"
-        app:tint="#FFFFFF"
         app:layout_constraintBottom_toTopOf="@id/fabNovaEquipa"
         app:layout_constraintEnd_toEndOf="@id/fabNovaEquipa"
-        app:layout_constraintStart_toStartOf="@id/fabNovaEquipa" />
+        app:layout_constraintHorizontal_bias="0.0"
+        app:layout_constraintStart_toStartOf="@id/fabNovaEquipa"
+        app:srcCompat="@drawable/ic_logout"
+        app:tint="#FFFFFF" />
 
-    <!-- Botão "+" -->
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/btnColarConvite"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="20dp"
+        android:contentDescription="Colar convite"
+        app:backgroundTint="#7D58A8"
+        app:fabSize="mini"
+        app:layout_constraintBottom_toTopOf="@id/fabNovaEquipa"
+        app:layout_constraintEnd_toEndOf="@id/fabNovaEquipa"
+        app:layout_constraintHorizontal_bias="0.0"
+        app:layout_constraintStart_toStartOf="@id/fabNovaEquipa"
+        app:srcCompat="@drawable/ic_link_convite"
+        app:tint="#FFFFFF" />
+
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/fabNovaEquipa"
         android:layout_width="wrap_content"

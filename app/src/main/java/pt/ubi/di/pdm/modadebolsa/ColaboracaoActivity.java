@@ -77,6 +77,39 @@ public class ColaboracaoActivity extends AppCompatActivity {
         }
     };
 
+    public static class DadosConvite {
+        public final int idEquipa;
+        public final String nomeEquipa;
+
+        public DadosConvite(int idEquipa, String nomeEquipa) {
+            this.idEquipa = idEquipa;
+            this.nomeEquipa = nomeEquipa;
+        }
+    }
+
+    public static DadosConvite interpretarConvite(String entrada) {
+        if (entrada == null) return null;
+        String texto = entrada.trim();
+        if (texto.isEmpty()) return null;
+
+        if (texto.matches("\\d+")) {
+            int id = Integer.parseInt(texto);
+            return id > 0 ? new DadosConvite(id, "") : null;
+        }
+
+        Uri uri = Uri.parse(texto);
+        String equipaParam = uri.getQueryParameter("equipa");
+        if (equipaParam != null && equipaParam.matches("\\d+")) {
+            int id = Integer.parseInt(equipaParam);
+            if (id > 0) {
+                String nomeParam = uri.getQueryParameter("nome");
+                return new DadosConvite(id, nomeParam != null ? nomeParam.trim() : "");
+            }
+        }
+
+        return null;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -121,6 +154,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
 
         binding.rvEquipas.setAdapter(adapter);
         binding.fabNovaEquipa.setOnClickListener(v -> mostrarDialogoNovaEquipa());
+        binding.btnColarConvite.setOnClickListener(v -> mostrarDialogoConvite());
         binding.fabLogout.setOnClickListener(v -> confirmarLogout());
 
         processarLinkConvite(getIntent());
@@ -160,6 +194,30 @@ public class ColaboracaoActivity extends AppCompatActivity {
                 runOnUiThread(this::carregarEquipas);
             }
         });
+    }
+
+    private void mostrarDialogoConvite() {
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setHint("Cola o link da equipa");
+
+        new AlertDialog.Builder(this)
+                .setTitle("Entrar com convite")
+                .setMessage("Cola o convite da equipa.")
+                .setView(envolver(input))
+                .setPositiveButton("Entrar", (dialog, which) -> {
+                    DadosConvite dados = interpretarConvite(input.getText().toString());
+                    if (dados == null) {
+                        Toast.makeText(this, "Convite inválido.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String nomeEquipa = !dados.nomeEquipa.isEmpty()
+                            ? dados.nomeEquipa
+                            : "Equipa #" + dados.idEquipa;
+                    executarAceitacaoConvite(dados.idEquipa, nomeEquipa);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     private void processarLinkConvite(Intent intent) {
