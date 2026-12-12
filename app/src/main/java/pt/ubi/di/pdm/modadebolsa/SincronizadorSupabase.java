@@ -131,11 +131,20 @@ public class SincronizadorSupabase {
         if (novoAccessToken == null || novoAccessToken.trim().isEmpty()) return;
         String tk = novoAccessToken.trim();
         try {
-            sessaoManager.guardarSessao(tk, novoRefreshToken);
+            java.lang.reflect.Method mSess = sessaoManager.getClass()
+                    .getMethod("guardarSessao", String.class, String.class);
+            mSess.invoke(sessaoManager, tk, novoRefreshToken);
         } catch (Exception ignored) {
         }
         try {
-            java.lang.reflect.Method mGuardar = supabaseAuth.getClass().getMethod("guardarSessao", String.class, String.class);
+            java.lang.reflect.Method mToken = sessaoManager.getClass()
+                    .getMethod("guardarAccessToken", String.class);
+            mToken.invoke(sessaoManager, tk);
+        } catch (Exception ignored) {
+        }
+        try {
+            java.lang.reflect.Method mGuardar = supabaseAuth.getClass()
+                    .getMethod("guardarSessao", String.class, String.class);
             mGuardar.invoke(supabaseAuth, tk, novoRefreshToken);
         } catch (Exception ignored) {
         }

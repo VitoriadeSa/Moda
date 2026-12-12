@@ -465,18 +465,6 @@ public class ColaboracaoActivity extends AppCompatActivity {
         });
     }
 
-    private String obterBearerTokenValido() {
-        if (supabaseAuth != null && supabaseAuth.getAccessToken() != null
-                && !supabaseAuth.getAccessToken().trim().isEmpty()) {
-            return supabaseAuth.getAccessToken().trim();
-        }
-        if (sessaoManager != null && sessaoManager.obterAccessToken() != null
-                && !sessaoManager.obterAccessToken().trim().isEmpty()) {
-            return sessaoManager.obterAccessToken().trim();
-        }
-        return null;
-    }
-
     private String obterUuidUtilizadorAutenticado(String bearerToken) throws Exception {
         URL url = new URL(SUPABASE_URL + "/auth/v1/user");
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
