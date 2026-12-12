@@ -33,6 +33,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
@@ -442,10 +444,24 @@ public class CirculoCoresActivity extends AppCompatActivity {
 
             // Garante desassociação local nos projetos onde as cores apagadas estavam ligadas
             List<Projeto> projetos = db != null ? db.projetoDao().obterTodos() : null;
-            if (projetos != null) {
+            if (projetos != null && projetoRepository != null) {
+                List<int[]> pares = new ArrayList<>();
                 for (Projeto p : projetos) {
                     for (Integer idApagado : apagadas) {
-                        db.projetoDao().removerCorProjeto(p.idProjeto, idApagado);
+                        if (idApagado != null) {
+                            pares.add(new int[]{idApagado, p.idProjeto});
+                        }
+                    }
+                }
+                if (!pares.isEmpty()) {
+                    CountDownLatch latch = new CountDownLatch(pares.size());
+                    for (int[] par : pares) {
+                        projetoRepository.removerCor(par[0], par[1], r -> latch.countDown());
+                    }
+                    try {
+                        latch.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
                     }
                 }
             }
