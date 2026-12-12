@@ -34,7 +34,9 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
 import pt.ubi.di.pdm.modadebolsa.data.Equipa;
+import pt.ubi.di.pdm.modadebolsa.data.Utilizador;
 import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
 import pt.ubi.di.pdm.modadebolsa.data.repository.EquipaRepository;
 import pt.ubi.di.pdm.modadebolsa.data.repository.RepositoryProvider;
@@ -268,18 +270,21 @@ public class ColaboracaoActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void executarAceitacaoConvite(int idEquipaConvite, String nomeEquipaConvite) {
-        String token = obterBearerTokenValido();
-
-        if (token == null || token.trim().isEmpty()) {
-            Log.e(TAG, "Sem access_token válido em SupabaseAuth ou SessaoManager");
-            Toast.makeText(this, "Inicia sessão primeiro para aceitar o convite.", Toast.LENGTH_LONG).show();
-            startActivity(new Intent(this, LoginActivity.class));
-            return;
+    private String obterEmailLocalAtivo() {
+        try {
+            int idAtivo = sessaoManager != null ? sessaoManager.obterUtilizadorAtivo() : -1;
+            if (idAtivo != -1) {
+                Utilizador u = AppDatabase.getInstance(getApplicationContext()).utilizadorDao().obterPorId(idAtivo);
+                if (u != null && u.email != null && u.email.contains("@") && !u.email.trim().endsWith("@membro")) {
+                    return u.email.trim();
+                }
+            }
+        } catch (Exception ignored) {
         }
+        return "";
+    }
 
-        final String tokenFinal = token.trim();
-
+    private void executarAceitacaoConvite(int idEquipaConvite, String nomeEquipaConvite) {
         DatabaseExecutor.getExecutor().execute(() -> {
             if (!temInternet()) {
                 runOnUiThread(() -> Toast.makeText(
@@ -291,8 +296,43 @@ public class ColaboracaoActivity extends AppCompatActivity {
             }
 
             try {
-                String uuidUtilizador = obterUuidUtilizadorAutenticado(tokenFinal);
-                if (uuidUtilizador == null || uuidUtilizador.isEmpty()) {
+                String tokenValido = sincronizadorSupabase.renovarOuObterTokenValido();
+
+                String uuidUtilizador = "";
+                String emailUtilizador = obterEmailLocalAtivo();
+
+                if (tokenValido != null && !tokenValido.trim().isEmpty()) {
+                    try {
+                        uuidUtilizador = obterUuidUtilizadorAutenticado(tokenValido.trim());
+                        String emailAuth = obterEmailUtilizadorAutenticado(tokenValido.trim());
+                        if (emailAuth != null && !emailAuth.trim().isEmpty()) {
+                            emailUtilizador = emailAuth.trim();
+                        }
+                    } catch (Exception eAuth) {
+                        Log.w(TAG, "Token não validou em /auth/v1/user, a usar fallback local/email: " + eAuth.getMessage());
+                    }
+                }
+
+                if ((uuidUtilizador == null || uuidUtilizador.isEmpty()) && emailUtilizador != null && !emailUtilizador.isEmpty()) {
+                    try {
+                        JSONArray rows = getSupabase(
+                                "membro_equipa",
+                                "select=id_utilizador,email&email=eq."
+                                        + URLEncoder.encode(emailUtilizador, StandardCharsets.UTF_8.name())
+                        );
+                        for (int i = 0; i < rows.length(); i++) {
+                            String uid = rows.getJSONObject(i).optString("id_utilizador", "").trim();
+                            if (!uid.isEmpty()) {
+                                uuidUtilizador = uid;
+                                break;
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                if ((uuidUtilizador == null || uuidUtilizador.isEmpty())
+                        && (emailUtilizador == null || emailUtilizador.isEmpty())) {
                     runOnUiThread(() -> Toast.makeText(
                             this,
                             "Não foi possível identificar a conta na Supabase.",
@@ -301,38 +341,62 @@ public class ColaboracaoActivity extends AppCompatActivity {
                     return;
                 }
 
-                String emailUtilizador = obterEmailUtilizadorAutenticado(tokenFinal);
-
                 int idEquipaRemotoAlvo = idEquipaConvite;
+                String nomeEquipaFinal = nomeEquipaConvite;
+
                 if (nomeEquipaConvite != null && !nomeEquipaConvite.trim().isEmpty()
                         && !nomeEquipaConvite.trim().startsWith("Equipa #")) {
-                    JSONArray equipasPorNome = getSupabaseComToken(
+                    JSONArray equipasPorNome = getSupabase(
                             "equipa",
                             "select=id_equipa,nome&nome=eq."
-                                    + URLEncoder.encode(nomeEquipaConvite.trim(), StandardCharsets.UTF_8.name()),
-                            tokenFinal
+                                    + URLEncoder.encode(nomeEquipaConvite.trim(), StandardCharsets.UTF_8.name())
                     );
                     if (equipasPorNome.length() > 0) {
                         idEquipaRemotoAlvo = equipasPorNome.getJSONObject(0).optInt("id_equipa", idEquipaConvite);
+                        nomeEquipaFinal = equipasPorNome.getJSONObject(0).optString("nome", nomeEquipaConvite).trim();
+                    }
+                } else {
+                    JSONArray equipasPorId = getSupabase(
+                            "equipa",
+                            "select=id_equipa,nome&id_equipa=eq." + idEquipaConvite
+                    );
+                    if (equipasPorId.length() > 0) {
+                        idEquipaRemotoAlvo = equipasPorId.getJSONObject(0).optInt("id_equipa", idEquipaConvite);
+                        String nomeRem = equipasPorId.getJSONObject(0).optString("nome", "").trim();
+                        if (!nomeRem.isEmpty()) {
+                            nomeEquipaFinal = nomeRem;
+                        }
                     }
                 }
 
-                JSONArray existentes = getSupabaseComToken(
+                JSONArray existentes = getSupabase(
                         "membro_equipa",
-                        "select=id_equipa,id_utilizador&id_equipa=eq." + idEquipaRemotoAlvo
-                                + "&id_utilizador=eq." + URLEncoder.encode(uuidUtilizador, StandardCharsets.UTF_8.name()),
-                        tokenFinal
+                        "select=id_equipa,id_utilizador,email&id_equipa=eq." + idEquipaRemotoAlvo
                 );
 
-                if (existentes.length() == 0) {
+                boolean jaExiste = false;
+                for (int i = 0; i < existentes.length(); i++) {
+                    JSONObject m = existentes.getJSONObject(i);
+                    String uidM = m.optString("id_utilizador", "").trim();
+                    String emM = m.optString("email", "").trim();
+                    if ((uuidUtilizador != null && !uuidUtilizador.isEmpty() && uuidUtilizador.equalsIgnoreCase(uidM))
+                            || (emailUtilizador != null && !emailUtilizador.isEmpty() && emailUtilizador.equalsIgnoreCase(emM))) {
+                        jaExiste = true;
+                        break;
+                    }
+                }
+
+                if (!jaExiste) {
                     JSONObject membro = new JSONObject();
                     membro.put("id_equipa", idEquipaRemotoAlvo);
-                    membro.put("id_utilizador", uuidUtilizador);
+                    if (uuidUtilizador != null && !uuidUtilizador.isEmpty()) {
+                        membro.put("id_utilizador", uuidUtilizador);
+                    }
                     if (emailUtilizador != null && !emailUtilizador.isEmpty()) {
                         membro.put("email", emailUtilizador);
                     }
                     try {
-                        postSupabaseComToken("membro_equipa", membro, tokenFinal);
+                        postSupabase("membro_equipa", membro);
                     } catch (Exception postEx) {
                         String msg = postEx.getMessage() != null ? postEx.getMessage() : "";
                         if (!msg.contains("HTTP 409")) {
@@ -341,50 +405,53 @@ public class ColaboracaoActivity extends AppCompatActivity {
                     }
                 } else if (emailUtilizador != null && !emailUtilizador.isEmpty()) {
                     try {
+                        String filtro = (uuidUtilizador != null && !uuidUtilizador.isEmpty())
+                                ? "id_equipa=eq." + idEquipaRemotoAlvo + "&id_utilizador=eq."
+                                  + URLEncoder.encode(uuidUtilizador, StandardCharsets.UTF_8.name())
+                                : "id_equipa=eq." + idEquipaRemotoAlvo + "&email=eq."
+                                  + URLEncoder.encode(emailUtilizador, StandardCharsets.UTF_8.name());
                         JSONObject patchBody = new JSONObject();
                         patchBody.put("email", emailUtilizador);
-                        patchSupabaseComToken(
-                                "membro_equipa",
-                                "id_equipa=eq." + idEquipaRemotoAlvo
-                                        + "&id_utilizador=eq." + URLEncoder.encode(uuidUtilizador, StandardCharsets.UTF_8.name()),
-                                patchBody,
-                                tokenFinal
-                        );
+                        patchSupabase("membro_equipa", filtro, patchBody);
                     } catch (Exception ignored) {
                     }
                 }
 
                 final int idEquipaFinalRemoto = idEquipaRemotoAlvo;
+                final String nomeParaAbrir = nomeEquipaFinal;
+
                 equipaRepository.obterTodas(todasLocais -> {
                     int idLocalAlvo = -1;
                     if (todasLocais != null) {
                         for (Equipa e : todasLocais) {
-                            if (e.idEquipa == idEquipaFinalRemoto || nomeEquipaConvite.equalsIgnoreCase(e.nome)) {
+                            if (e.idEquipa == idEquipaFinalRemoto || nomeParaAbrir.equalsIgnoreCase(e.nome)) {
                                 idLocalAlvo = e.idEquipa;
                                 break;
                             }
                         }
                     }
                     if (idLocalAlvo <= 0) {
-                        long novoId = equipaRepository.inserirSync(new Equipa(nomeEquipaConvite));
+                        long novoId = equipaRepository.inserirSync(new Equipa(nomeParaAbrir));
                         idLocalAlvo = (int) novoId;
                     }
                     if (idUtilizador != -1 && idLocalAlvo > 0) {
                         equipaRepository.adicionarMembro(idUtilizador, idLocalAlvo, null);
                     }
                     final int idAbrir = idLocalAlvo > 0 ? idLocalAlvo : idEquipaFinalRemoto;
-                    runOnUiThread(() -> {
+
+                    sincronizadorSupabase.sincronizarTudo((ok, det) -> runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
                         Toast.makeText(
                                 this,
-                                "Entraste na equipa \"" + nomeEquipaConvite + "\"!",
+                                "Entraste na equipa \"" + nomeParaAbrir + "\"!",
                                 Toast.LENGTH_SHORT
                         ).show();
                         carregarEquipas();
                         Intent abreProjetos = new Intent(this, ListaProjetosActivity.class);
                         abreProjetos.putExtra(EXTRA_ID_EQUIPA, idAbrir);
-                        abreProjetos.putExtra(EXTRA_NOME_EQUIPA, nomeEquipaConvite);
+                        abreProjetos.putExtra(EXTRA_NOME_EQUIPA, nomeParaAbrir);
                         startActivity(abreProjetos);
-                    });
+                    }));
                 });
             } catch (Exception e) {
                 String detalhe = e.getMessage() != null ? e.getMessage() : "Erro desconhecido";
@@ -575,31 +642,8 @@ public class ColaboracaoActivity extends AppCompatActivity {
     }
 
     private void registarCriadorEmMembroEquipaSePossivel(String nomeEquipa) {
-        String token = obterBearerTokenValido();
-        if (token == null || token.trim().isEmpty()) return;
         try {
-            String uuid = obterUuidUtilizadorAutenticado(token.trim());
-            if (uuid == null || uuid.isEmpty()) return;
-            String email = obterEmailUtilizadorAutenticado(token.trim());
-            JSONArray eqs = getSupabase(
-                    "equipa",
-                    "select=id_equipa,nome&nome=eq." + URLEncoder.encode(nomeEquipa, StandardCharsets.UTF_8.name())
-            );
-            if (eqs.length() > 0) {
-                int idEqRem = eqs.getJSONObject(0).optInt("id_equipa", -1);
-                if (idEqRem > 0) {
-                    JSONObject body = new JSONObject();
-                    body.put("id_equipa", idEqRem);
-                    body.put("id_utilizador", uuid);
-                    if (email != null && !email.isEmpty()) {
-                        body.put("email", email);
-                    }
-                    try {
-                        postSupabaseComToken("membro_equipa", body, token.trim());
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
+            sincronizadorSupabase.garantirMembroAtualNaEquipa(nomeEquipa);
         } catch (Exception ignored) {
         }
     }
@@ -635,22 +679,15 @@ public class ColaboracaoActivity extends AppCompatActivity {
     }
 
     private void enviarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
-        JSONObject json = new JSONObject();
-        json.put("nome", nomeEquipa);
-        postSupabase("equipa", json);
+        sincronizadorSupabase.enviarEquipaDiretoSupabase(nomeEquipa);
     }
 
     private void editarEquipaDiretoSupabase(String nomeAntigo, String novoNome) throws Exception {
-        String filtroNome = !nomeAntigo.isEmpty() ? nomeAntigo : novoNome;
-        String query = "nome=eq." + URLEncoder.encode(filtroNome, StandardCharsets.UTF_8.name());
-        JSONObject body = new JSONObject();
-        body.put("nome", novoNome);
-        patchSupabase("equipa", query, body);
+        sincronizadorSupabase.editarEquipaDiretoSupabase(nomeAntigo, novoNome);
     }
 
     private void eliminarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
-        String query = "nome=eq." + URLEncoder.encode(nomeEquipa, StandardCharsets.UTF_8.name());
-        deleteSupabase("equipa", query);
+        sincronizadorSupabase.eliminarEquipaDiretoSupabase(nomeEquipa);
     }
 
     private void sincronizarEquipasComSupabase() {
