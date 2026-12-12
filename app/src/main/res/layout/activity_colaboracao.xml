@@ -89,15 +89,13 @@
 
     <!-- Logout -->
 
-    <!-- Colar link / convite -->
-
-    <!-- Botão "+" -->
+    <!-- Convite -->
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/fabLogout"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="96dp"
+        android:layout_marginBottom="72dp"
         android:contentDescription="Logout"
         app:backgroundTint="#7D58A8"
         app:fabSize="mini"
@@ -108,11 +106,12 @@
         app:srcCompat="@drawable/ic_logout"
         app:tint="#FFFFFF" />
 
+    <!-- Botão "+" -->
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/btnColarConvite"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="20dp"
+        android:layout_marginBottom="8dp"
         android:contentDescription="Colar convite"
         app:backgroundTint="#7D58A8"
         app:fabSize="mini"
