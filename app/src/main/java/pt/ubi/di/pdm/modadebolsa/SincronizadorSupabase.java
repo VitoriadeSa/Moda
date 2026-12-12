@@ -21,9 +21,11 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 
@@ -592,6 +594,23 @@ public class SincronizadorSupabase {
         }
     }
 
+    private boolean emailValido(String valor) {
+        if (valor == null) return false;
+        String s = valor.trim();
+        if (s.isEmpty() || "null".equalsIgnoreCase(s) || s.endsWith("@membro")) {
+            return false;
+        }
+        return s.contains("@") && s.indexOf('@') > 0 && s.indexOf('@') < s.length() - 1;
+    }
+
+    private String limparEmailJson(JSONObject obj, String chave) {
+        if (obj == null || obj.isNull(chave)) {
+            return "";
+        }
+        String val = obj.optString(chave, "").trim();
+        return emailValido(val) ? val : "";
+    }
+
     private void sincronizarEquipasEMembros() throws Exception {
         EquipaDao equipaDao = db.equipaDao();
         UtilizadorDao utilizadorDao = db.utilizadorDao();
@@ -615,7 +634,7 @@ public class SincronizadorSupabase {
                 : null;
 
         String uuidAtual = null;
-        String emailAtual = (utilizadorAtivo != null && utilizadorAtivo.email != null)
+        String emailAtual = (utilizadorAtivo != null && emailValido(utilizadorAtivo.email))
                 ? utilizadorAtivo.email.trim()
                 : null;
 
@@ -623,7 +642,7 @@ public class SincronizadorSupabase {
             try {
                 JSONObject userObj = obterUserAuthSupabase(tokenSessao);
                 uuidAtual = userObj.optString("id", "").trim();
-                String emailAuth = userObj.optString("email", "").trim();
+                String emailAuth = limparEmailJson(userObj, "email");
                 if (!emailAuth.isEmpty()) {
                     emailAtual = emailAuth;
                 }
@@ -646,6 +665,19 @@ public class SincronizadorSupabase {
             }
         }
 
+        Map<String, String> emailPorUuid = new HashMap<>();
+        for (int i = 0; i < membrosRemotos.length(); i++) {
+            JSONObject mObj = membrosRemotos.getJSONObject(i);
+            String uuidM = mObj.optString("id_utilizador", "").trim();
+            String emM = limparEmailJson(mObj, "email");
+            if (!uuidM.isEmpty() && !emM.isEmpty() && !emailPorUuid.containsKey(uuidM.toLowerCase(Locale.ROOT))) {
+                emailPorUuid.put(uuidM.toLowerCase(Locale.ROOT), emM);
+            }
+        }
+        if (uuidAtual != null && !uuidAtual.isEmpty() && emailAtual != null && !emailAtual.isEmpty()) {
+            emailPorUuid.put(uuidAtual.toLowerCase(Locale.ROOT), emailAtual);
+        }
+
         if (uuidAtual != null && !uuidAtual.isEmpty() && idUtilizadorAtivo != -1) {
             for (Equipa eqLocal : equipaDao.obterPorUtilizador(idUtilizadorAtivo)) {
                 if (eqLocal.nome == null || eqLocal.nome.trim().isEmpty()) continue;
@@ -655,16 +687,25 @@ public class SincronizadorSupabase {
                     equipasRemotas = getComToken("equipa", "select=id_equipa,nome&order=id_equipa.asc", tokenLeitura);
                     idEqRem = encontrarIdEquipaRemotaPorNome(equipasRemotas, eqLocal.nome.trim());
                 }
-                if (idEqRem > 0 && !existeMembroRemoto(membrosRemotos, idEqRem, uuidAtual)) {
-                    JSONObject body = new JSONObject();
-                    body.put("id_equipa", idEqRem);
-                    body.put("id_utilizador", uuidAtual);
-                    if (emailAtual != null && !emailAtual.isEmpty()) {
+                if (idEqRem > 0 && emailAtual != null && !emailAtual.isEmpty()) {
+                    if (!existeMembroRemoto(membrosRemotos, idEqRem, uuidAtual)) {
+                        JSONObject body = new JSONObject();
+                        body.put("id_equipa", idEqRem);
+                        body.put("id_utilizador", uuidAtual);
                         body.put("email", emailAtual);
-                    }
-                    try {
-                        post("membro_equipa", body);
-                    } catch (Exception ignored) {
+                        try {
+                            post("membro_equipa", body);
+                        } catch (Exception ignored) {
+                        }
+                    } else if (obterEmailMembroRemoto(membrosRemotos, idEqRem, uuidAtual).isEmpty()) {
+                        try {
+                            JSONObject patchBody = new JSONObject();
+                            patchBody.put("email", emailAtual);
+                            patch("membro_equipa",
+                                    "id_equipa=eq." + idEqRem + "&id_utilizador=eq." + encode(uuidAtual),
+                                    patchBody);
+                        } catch (Exception ignored) {
+                        }
                     }
                 }
             }
@@ -717,8 +758,13 @@ public class SincronizadorSupabase {
             JSONObject mObj = membrosRemotos.getJSONObject(i);
             int idEqRem = mObj.optInt("id_equipa", -1);
             String idUserRem = mObj.optString("id_utilizador", "").trim();
-            String emailRem = mObj.optString("email", "").trim();
-            if (idEqRem <= 0 || idUserRem.isEmpty()) continue;
+            String emailRem = limparEmailJson(mObj, "email");
+            if (emailRem.isEmpty() && !idUserRem.isEmpty()) {
+                emailRem = emailPorUuid.getOrDefault(idUserRem.toLowerCase(Locale.ROOT), "");
+            }
+            if (idEqRem <= 0 || idUserRem.isEmpty() || !emailValido(emailRem)) {
+                continue;
+            }
 
             String nomeEq = encontrarNomeEquipaRemota(equipasRemotas, idEqRem);
             if (nomeEq.isEmpty()) continue;
@@ -738,13 +784,10 @@ public class SincronizadorSupabase {
             if (ehUtilizadorAtual && idUtilizadorAtivo != -1) {
                 equipaDao.adicionarMembro(new MembroEquipa(idUtilizadorAtivo, eqLocal.idEquipa));
             } else {
-                String identificador = !emailRem.isEmpty()
-                        ? emailRem
-                        : (idUserRem.length() > 8 ? idUserRem.substring(0, 8) + "@membro" : idUserRem);
-                Utilizador membroLocal = utilizadorDao.obterPorEmail(identificador);
+                Utilizador membroLocal = utilizadorDao.obterPorEmail(emailRem);
                 int idMembroLocal;
                 if (membroLocal == null) {
-                    long ins = utilizadorDao.inserir(new Utilizador(identificador, ""));
+                    long ins = utilizadorDao.inserir(new Utilizador(emailRem, ""));
                     idMembroLocal = (int) ins;
                 } else {
                     idMembroLocal = membroLocal.idUtilizador;
@@ -754,6 +797,17 @@ public class SincronizadorSupabase {
                 }
             }
         }
+    }
+
+    private String obterEmailMembroRemoto(JSONArray membrosRemotos, int idEquipaRemoto, String uuid) throws Exception {
+        for (int i = 0; i < membrosRemotos.length(); i++) {
+            JSONObject m = membrosRemotos.getJSONObject(i);
+            if (m.optInt("id_equipa", -1) == idEquipaRemoto
+                    && uuid.equalsIgnoreCase(m.optString("id_utilizador", "").trim())) {
+                return limparEmailJson(m, "email");
+            }
+        }
+        return "";
     }
 
     private int encontrarIdEquipaRemotaPorNome(JSONArray equipasRemotas, String nomeEquipa) throws Exception {
