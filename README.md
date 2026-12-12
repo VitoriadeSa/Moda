@@ -93,6 +93,15 @@ Abrir posteriormente a pasta do projeto no Android Studio.
 
 ---
 
+---
+
+##  Limitações atuais da aplicação
+
+- Eliminar membro não é refletido para o membro que é eliminado. Ou seja, eliminar equipa não retira a associação do membro que a eliminou a ela: o e-mail não desaparece na equipa.
+- Os itens de progresso num projeto não são eliminados para todos, mas apenas localmente para o utilizador que eliminou.
+
+---
+
 ##  Autoras
 
 Projeto desenvolvido no âmbito da unidade curricular de Programação de Dispositivos Móveis (2026/2027), pelas alunas Bernardete Coelho, Inês Menezes e Vitória Sá, na Universidade da Beira Interior. O projeto foi orientado pelo Prof. Dr. Paulo Fazendeiro.
