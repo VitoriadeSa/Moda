@@ -294,9 +294,37 @@ public class SincronizadorSupabase {
     }
 
     public void editarEquipaDiretoSupabase(String nomeAntigo, String novoNome) throws Exception {
-        JSONObject body = new JSONObject();
-        body.put("nome", novoNome);
-        patch("equipa", "nome=eq." + encode(nomeAntigo), body);
+        String antigoLimpo = nomeAntigo != null ? nomeAntigo.trim() : "";
+        String novoLimpo = novoNome != null ? novoNome.trim() : "";
+        if (novoLimpo.isEmpty()) return;
+
+        JSONArray antigas = !antigoLimpo.isEmpty()
+                ? get("equipa", "select=id_equipa,nome&nome=eq." + encode(antigoLimpo))
+                : new JSONArray();
+        JSONArray novas = get("equipa", "select=id_equipa,nome&nome=eq." + encode(novoLimpo));
+
+        if (antigas.length() > 0 && novas.length() == 0) {
+            JSONObject body = new JSONObject();
+            body.put("nome", novoLimpo);
+            patch("equipa", "nome=eq." + encode(antigoLimpo), body);
+        } else if (novas.length() == 0) {
+            JSONObject body = new JSONObject();
+            body.put("nome", novoLimpo);
+            post("equipa", body);
+        }
+
+        if (!antigoLimpo.isEmpty() && !antigoLimpo.equalsIgnoreCase(novoLimpo)) {
+            JSONArray restantesAntigas = get("equipa", "select=id_equipa,nome&nome=eq." + encode(antigoLimpo));
+            if (restantesAntigas.length() > 0) {
+                try {
+                    delete("equipa", "nome=eq." + encode(antigoLimpo));
+                } catch (Exception e) {
+                    Log.w(TAG, "Não foi possível apagar equipa antiga diretamente: " + e.getMessage());
+                }
+            }
+        }
+
+        garantirMembroAtualNaEquipa(novoLimpo);
     }
 
     public void eliminarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
@@ -756,11 +784,6 @@ public class SincronizadorSupabase {
             for (Equipa eqLocal : equipaDao.obterPorUtilizador(idUtilizadorAtivo)) {
                 if (eqLocal.nome == null || eqLocal.nome.trim().isEmpty()) continue;
                 int idEqRem = encontrarIdEquipaRemotaPorNome(equipasRemotas, eqLocal.nome.trim());
-                if (idEqRem <= 0) {
-                    enviarEquipaDiretoSupabase(eqLocal.nome.trim());
-                    equipasRemotas = getComToken("equipa", "select=id_equipa,nome&order=id_equipa.asc", tokenLeitura);
-                    idEqRem = encontrarIdEquipaRemotaPorNome(equipasRemotas, eqLocal.nome.trim());
-                }
                 if (idEqRem > 0 && emailAtual != null && !emailAtual.isEmpty()) {
                     if (!existeMembroRemoto(membrosRemotos, idEqRem, uuidAtual)) {
                         JSONObject body = new JSONObject();
@@ -823,6 +846,7 @@ public class SincronizadorSupabase {
             }
         }
 
+        List<Equipa> equipasLocaisAtuais = new ArrayList<>(equipaDao.obterTodas());
         for (int i = 0; i < equipasRemotas.length(); i++) {
             JSONObject obj = equipasRemotas.getJSONObject(i);
             int idEqRem = obj.optInt("id_equipa", -1);
@@ -834,7 +858,7 @@ public class SincronizadorSupabase {
             }
 
             Equipa encontrada = null;
-            for (Equipa e : equipaDao.obterTodas()) {
+            for (Equipa e : equipasLocaisAtuais) {
                 if (nome.equalsIgnoreCase(e.nome)) {
                     encontrada = e;
                     break;
@@ -844,6 +868,9 @@ public class SincronizadorSupabase {
                 long idInserido = equipaDao.inserir(new Equipa(nome));
                 if (idInserido > 0) {
                     encontrada = equipaDao.obterPorId((int) idInserido);
+                    if (encontrada != null) {
+                        equipasLocaisAtuais.add(encontrada);
+                    }
                 }
             }
             if (encontrada != null && idUtilizadorAtivo != -1) {
