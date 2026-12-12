@@ -37,6 +37,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import pt.ubi.di.pdm.modadebolsa.data.AppDatabase;
+import pt.ubi.di.pdm.modadebolsa.data.Equipa;
 import pt.ubi.di.pdm.modadebolsa.data.Projeto;
 import pt.ubi.di.pdm.modadebolsa.data.Utilizador;
 import pt.ubi.di.pdm.modadebolsa.data.repository.DatabaseExecutor;
@@ -81,7 +82,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
             if (!syncAtivo || isFinishing() || isDestroyed()) {
                 return;
             }
-            sincronizarProjetosComSupabase();
+            executarSincronizacaoCompleta();
             syncHandler.postDelayed(this, INTERVALO_SYNC_MS);
         }
     };
@@ -183,15 +184,18 @@ public class ListaProjetosActivity extends AppCompatActivity {
         idUtilizadorAtivo = sessaoManager.obterUtilizadorAtivo();
         carregarProjetos();
         carregarMembros();
-        sincronizarProjetosComSupabase();
+        executarSincronizacaoCompleta();
+    }
 
+    private void executarSincronizacaoCompleta() {
         sincronizadorSupabase.sincronizarTudo((sucesso, detalhe) -> {
-            if (sucesso && !isFinishing() && !isDestroyed()) {
+            if (!isFinishing() && !isDestroyed()) {
                 runOnUiThread(() -> {
                     carregarProjetos();
                     carregarMembros();
                 });
             }
+            sincronizarProjetosComSupabase();
         });
     }
 
@@ -302,7 +306,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 return;
             }
             try {
-                enviarProjetoDiretoSupabase(idEquipa, nomeProjeto);
+                sincronizadorSupabase.enviarProjetoDiretoSupabase(idEquipa, nomeProjeto);
             } catch (Exception e) {
                 Log.e(TAG, "Falha ao enviar projeto para Supabase: " + e.getMessage(), e);
                 filaPendentes.adicionarProjetoPendente(idEquipa, nomeProjeto);
@@ -317,7 +321,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 return;
             }
             try {
-                editarProjetoDiretoSupabase(idEquipa, nomeAntigo, novoNome);
+                sincronizadorSupabase.editarProjetoDiretoSupabase(idEquipa, nomeAntigo, novoNome);
             } catch (Exception e) {
                 Log.e(TAG, "Falha ao editar projeto na Supabase: " + e.getMessage(), e);
                 filaPendentes.adicionarEditarProjetoPendente(idEquipa, nomeAntigo, novoNome);
@@ -332,7 +336,7 @@ public class ListaProjetosActivity extends AppCompatActivity {
                 return;
             }
             try {
-                eliminarProjetoDiretoSupabase(idEquipa, nomeProjeto);
+                sincronizadorSupabase.eliminarProjetoDiretoSupabase(idEquipa, nomeProjeto);
             } catch (Exception e) {
                 Log.e(TAG, "Falha ao eliminar projeto na Supabase: " + e.getMessage(), e);
                 filaPendentes.adicionarEliminarProjetoPendente(idEquipa, nomeProjeto);
@@ -340,45 +344,23 @@ public class ListaProjetosActivity extends AppCompatActivity {
         });
     }
 
-    private void enviarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
-        JSONObject json = new JSONObject();
-        json.put("nome", nomeEquipa);
-        postSupabase("equipa", json);
-    }
-
-    private void editarEquipaDiretoSupabase(String nomeAntigo, String novoNome) throws Exception {
-        String filtroNome = !nomeAntigo.isEmpty() ? nomeAntigo : novoNome;
-        String query = "nome=eq." + URLEncoder.encode(filtroNome, StandardCharsets.UTF_8.name());
-        JSONObject body = new JSONObject();
-        body.put("nome", novoNome);
-        patchSupabase("equipa", query, body);
-    }
-
-    private void eliminarEquipaDiretoSupabase(String nomeEquipa) throws Exception {
-        String query = "nome=eq." + URLEncoder.encode(nomeEquipa, StandardCharsets.UTF_8.name());
-        deleteSupabase("equipa", query);
-    }
-
-    private void enviarProjetoDiretoSupabase(int alvoEquipa, String nomeProjeto) throws Exception {
-        JSONObject json = new JSONObject();
-        json.put("nome", nomeProjeto);
-        json.put("id_equipa", alvoEquipa);
-        postSupabase("projeto", json);
-    }
-
-    private void editarProjetoDiretoSupabase(int alvoEquipa, String nomeAntigo, String novoNome) throws Exception {
-        String filtroNome = !nomeAntigo.isEmpty() ? nomeAntigo : novoNome;
-        String query = "id_equipa=eq." + alvoEquipa
-                + "&nome=eq." + URLEncoder.encode(filtroNome, StandardCharsets.UTF_8.name());
-        JSONObject body = new JSONObject();
-        body.put("nome", novoNome);
-        patchSupabase("projeto", query, body);
-    }
-
-    private void eliminarProjetoDiretoSupabase(int alvoEquipa, String nomeProjeto) throws Exception {
-        String query = "id_equipa=eq." + alvoEquipa
-                + "&nome=eq." + URLEncoder.encode(nomeProjeto, StandardCharsets.UTF_8.name());
-        deleteSupabase("projeto", query);
+    private int resolverIdEquipaRemoto(JSONArray equipasRemotas) {
+        if (equipasRemotas == null) return -1;
+        if (nomeEquipa != null && !nomeEquipa.trim().isEmpty()) {
+            for (int i = 0; i < equipasRemotas.length(); i++) {
+                JSONObject o = equipasRemotas.optJSONObject(i);
+                if (o != null && nomeEquipa.trim().equalsIgnoreCase(o.optString("nome", "").trim())) {
+                    return o.optInt("id_equipa", -1);
+                }
+            }
+        }
+        for (int i = 0; i < equipasRemotas.length(); i++) {
+            JSONObject o = equipasRemotas.optJSONObject(i);
+            if (o != null && o.optInt("id_equipa", -1) == idEquipa) {
+                return idEquipa;
+            }
+        }
+        return -1;
     }
 
     private void sincronizarProjetosComSupabase() {
@@ -389,9 +371,16 @@ public class ListaProjetosActivity extends AppCompatActivity {
             try {
                 filaPendentes.processarPendentes(sincronizadorSupabase.criarOperacaoSender());
 
+                JSONArray equipasRemotas = getSupabase("equipa", "select=id_equipa,nome");
+                int idEquipaRemoto = resolverIdEquipaRemoto(equipasRemotas);
+                if (idEquipaRemoto <= 0) {
+                    carregarMembros();
+                    return;
+                }
+
                 JSONArray remotos = getSupabase(
                         "projeto",
-                        "select=id_projeto,id_equipa,nome&id_equipa=eq." + idEquipa
+                        "select=id_projeto,id_equipa,nome&id_equipa=eq." + idEquipaRemoto
                 );
                 projetoRepository.obterPorEquipa(idEquipa, locais -> {
                     for (int i = 0; i < remotos.length(); i++) {
@@ -447,76 +436,6 @@ public class ListaProjetosActivity extends AppCompatActivity {
         return SUPABASE_ANON_KEY;
     }
 
-    private void postSupabase(String tabela, JSONObject payload) throws Exception {
-        URL url = new URL(SUPABASE_URL + "/rest/v1/" + tabela);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
-        conn.setRequestMethod("POST");
-        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("Prefer", "return=minimal");
-        conn.setDoOutput(true);
-
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
-        }
-
-        int code = conn.getResponseCode();
-        String corpo = lerResposta(conn, code);
-        conn.disconnect();
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + " (POST " + tabela + "): " + corpo);
-        }
-    }
-
-    private void patchSupabase(String tabela, String query, JSONObject payload) throws Exception {
-        String endpoint = SUPABASE_URL + "/rest/v1/" + tabela
-                + (query != null && !query.isEmpty() ? "?" + query : "");
-        URL url = new URL(endpoint);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
-        conn.setRequestMethod("PATCH");
-        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("Prefer", "return=minimal");
-        conn.setDoOutput(true);
-
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
-        }
-
-        int code = conn.getResponseCode();
-        String corpo = lerResposta(conn, code);
-        conn.disconnect();
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + " (PATCH " + tabela + "): " + corpo);
-        }
-    }
-
-    private void deleteSupabase(String tabela, String query) throws Exception {
-        String endpoint = SUPABASE_URL + "/rest/v1/" + tabela
-                + (query != null && !query.isEmpty() ? "?" + query : "");
-        URL url = new URL(endpoint);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
-        conn.setRequestMethod("DELETE");
-        conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-        conn.setRequestProperty("Authorization", "Bearer " + obterTokenAuth());
-        conn.setRequestProperty("Prefer", "return=minimal");
-
-        int code = conn.getResponseCode();
-        String corpo = lerResposta(conn, code);
-        conn.disconnect();
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + " (DELETE " + tabela + "): " + corpo);
-        }
-    }
-
     private JSONArray getSupabase(String tabela, String query) throws Exception {
         String endpoint = SUPABASE_URL + "/rest/v1/" + tabela
                 + (query != null && !query.isEmpty() ? "?" + query : "");
@@ -546,22 +465,6 @@ public class ListaProjetosActivity extends AppCompatActivity {
             throw new Exception("HTTP " + code + " (GET " + tabela + "): " + corpoOuVazio(sb));
         }
         return new JSONArray(sb.toString());
-    }
-
-    private String lerResposta(HttpURLConnection conn, int code) throws IOException {
-        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-        if (is == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader br = new BufferedReader(
-                new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            String linha;
-            while ((linha = br.readLine()) != null) {
-                sb.append(linha);
-            }
-        }
-        return sb.toString();
     }
 
     private String corpoOuVazio(StringBuilder sb) {

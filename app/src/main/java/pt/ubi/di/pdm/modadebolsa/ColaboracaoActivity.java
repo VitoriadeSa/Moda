@@ -298,17 +298,36 @@ public class ColaboracaoActivity extends AppCompatActivity {
                     return;
                 }
 
+                String emailUtilizador = obterEmailUtilizadorAutenticado(tokenFinal);
+
+                int idEquipaRemotoAlvo = idEquipaConvite;
+                if (nomeEquipaConvite != null && !nomeEquipaConvite.trim().isEmpty()
+                        && !nomeEquipaConvite.trim().startsWith("Equipa #")) {
+                    JSONArray equipasPorNome = getSupabaseComToken(
+                            "equipa",
+                            "select=id_equipa,nome&nome=eq."
+                                    + URLEncoder.encode(nomeEquipaConvite.trim(), StandardCharsets.UTF_8.name()),
+                            tokenFinal
+                    );
+                    if (equipasPorNome.length() > 0) {
+                        idEquipaRemotoAlvo = equipasPorNome.getJSONObject(0).optInt("id_equipa", idEquipaConvite);
+                    }
+                }
+
                 JSONArray existentes = getSupabaseComToken(
                         "membro_equipa",
-                        "select=id_equipa,id_utilizador&id_equipa=eq." + idEquipaConvite
+                        "select=id_equipa,id_utilizador&id_equipa=eq." + idEquipaRemotoAlvo
                                 + "&id_utilizador=eq." + URLEncoder.encode(uuidUtilizador, StandardCharsets.UTF_8.name()),
                         tokenFinal
                 );
 
                 if (existentes.length() == 0) {
                     JSONObject membro = new JSONObject();
-                    membro.put("id_equipa", idEquipaConvite);
+                    membro.put("id_equipa", idEquipaRemotoAlvo);
                     membro.put("id_utilizador", uuidUtilizador);
+                    if (emailUtilizador != null && !emailUtilizador.isEmpty()) {
+                        membro.put("email", emailUtilizador);
+                    }
                     try {
                         postSupabaseComToken("membro_equipa", membro, tokenFinal);
                     } catch (Exception postEx) {
@@ -319,11 +338,12 @@ public class ColaboracaoActivity extends AppCompatActivity {
                     }
                 }
 
+                final int idEquipaFinalRemoto = idEquipaRemotoAlvo;
                 equipaRepository.obterTodas(todasLocais -> {
                     int idLocalAlvo = -1;
                     if (todasLocais != null) {
                         for (Equipa e : todasLocais) {
-                            if (e.idEquipa == idEquipaConvite || nomeEquipaConvite.equalsIgnoreCase(e.nome)) {
+                            if (e.idEquipa == idEquipaFinalRemoto || nomeEquipaConvite.equalsIgnoreCase(e.nome)) {
                                 idLocalAlvo = e.idEquipa;
                                 break;
                             }
@@ -336,7 +356,7 @@ public class ColaboracaoActivity extends AppCompatActivity {
                     if (idUtilizador != -1 && idLocalAlvo > 0) {
                         equipaRepository.adicionarMembro(idUtilizador, idLocalAlvo, null);
                     }
-                    final int idAbrir = idLocalAlvo > 0 ? idLocalAlvo : idEquipaConvite;
+                    final int idAbrir = idLocalAlvo > 0 ? idLocalAlvo : idEquipaFinalRemoto;
                     runOnUiThread(() -> {
                         Toast.makeText(
                                 this,
@@ -392,6 +412,28 @@ public class ColaboracaoActivity extends AppCompatActivity {
         }
         JSONObject userJson = new JSONObject(corpo);
         return userJson.optString("id", "");
+    }
+
+    private String obterEmailUtilizadorAutenticado(String bearerToken) {
+        try {
+            URL url = new URL(SUPABASE_URL + "/auth/v1/user");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+            conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+
+            int code = conn.getResponseCode();
+            String corpo = lerResposta(conn, code);
+            conn.disconnect();
+
+            if (code >= 200 && code < 300) {
+                return new JSONObject(corpo).optString("email", "").trim();
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
     }
 
     private void confirmarLogout() {
@@ -522,13 +564,20 @@ public class ColaboracaoActivity extends AppCompatActivity {
         try {
             String uuid = obterUuidUtilizadorAutenticado(token.trim());
             if (uuid == null || uuid.isEmpty()) return;
-            JSONArray eqs = getSupabase("equipa", "select=id_equipa,nome&nome=eq." + URLEncoder.encode(nomeEquipa, StandardCharsets.UTF_8.name()));
+            String email = obterEmailUtilizadorAutenticado(token.trim());
+            JSONArray eqs = getSupabase(
+                    "equipa",
+                    "select=id_equipa,nome&nome=eq." + URLEncoder.encode(nomeEquipa, StandardCharsets.UTF_8.name())
+            );
             if (eqs.length() > 0) {
                 int idEqRem = eqs.getJSONObject(0).optInt("id_equipa", -1);
                 if (idEqRem > 0) {
                     JSONObject body = new JSONObject();
                     body.put("id_equipa", idEqRem);
                     body.put("id_utilizador", uuid);
+                    if (email != null && !email.isEmpty()) {
+                        body.put("email", email);
+                    }
                     try {
                         postSupabaseComToken("membro_equipa", body, token.trim());
                     } catch (Exception ignored) {
