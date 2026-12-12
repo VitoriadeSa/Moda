@@ -1,35 +1,98 @@
-# ModaDeBolso
+# Moda de Bolso
 
-Aplicação Android para organização de moldes de costura, tecidos e cores.
+##  Descrição
 
-## Tecnologias
-- Java
-- Android
-- Room (SQLite)
-- Gradle com Kotlin DSL
+Moda de Bolsa é uma aplicação Android desenvolvida no âmbito da unidade curricular de Programação de Dispositivos Móveis da Universidade da Beira Interior. A aplicação disponibiliza um pequeno leque de moldes, tecidos e cores e permite gerir projetos de costura, incluindo equipas, tarefas, moldes, tecidos, cores, datas de entrega e colaboração entre utilizadores. A aplicação segue a regra *offline-first*, pelo que após o início de sessão, pode ser usada normalmente de forma *offline*.
 
-## Comandos essenciais Git
+---
 
-Fluxo habitual:
-```bash
-git status
-git add .
-git commit -m "Descrição das alterações"
-git push
+##  Requisitos
+
+- Android Studio Quail Feature Drop 2025.1.3 ou superior
+- JDK 17 (ou versão compatível com o Android Studio utilizado)
+- Gradle incluído no projeto
+- Ligação à Internet para autenticação e sincronização com a Supabase
+
+###  Requisitos Android
+
+- **SDK mínimo:** Android 10 (API 29)
+- **SDK alvo:** Android 16 (API 37)
+
+---
+
+##  Obter o Projeto
+
+###  Opção 1 - Clonar o Repositório
+
+```
+git clone <https://github.com/VitoriadeSa/Moda>
 ```
 
-## Base de dados
+Abrir posteriormente a pasta do projeto no Android Studio.
 
-A base de dados local utiliza Room e inclui seis entidades:
+###  Opção 2 - Importar Arquivo ZIP
 
-- `CategoriaMolde` e `Molde`
-- `Tecido` e `CaracteristicasTecido`
-- `CategoriaCor` e `Cor` (Extra)
+1. Descarregar o ficheiro ZIP do projeto.
+2. Extrair o conteúdo para uma pasta local.
 
-Cada entidade tem um DAO e um Repository para gerir as operações de consulta e alteração dos dados. A base de dados inclui relações entre entidades, chaves estrangeiras e dados iniciais.
+---
 
+##  Abrir o Projeto
 
-No Windows, utiliza `gradlew.bat` em vez de `./gradlew`.
+1. Iniciar o Android Studio.
+2. Selecionar **Open an Existing Project**.
+3. Escolher a pasta do projeto.
+4. Aguardar pela sincronização automática do Gradle.
+5. Confirmar a instalação de eventuais SDKs ou dependências solicitadas pelo Android Studio.
 
-## Estado do projeto
-A base de dados Room está implementada e os testes dos dados iniciais foram executados com sucesso. Da interface, estão concluídos (mas devem ser melhorados) o ecrã de categorias de moldes e a lista de moldes por categoria (com pesquisa), assim como a barra de navegação inferior; os restantes ecrãs estão por desenvolver.
+---
+
+##  Executar a Aplicação
+
+###  Em Emulador Android
+
+1. Abrir o **Device Manager**.
+2. Criar ou selecionar um dispositivo virtual.
+3. Recomenda-se um dos seguintes perfis:
+   - Medium Phone (API 31 ou superior)
+   - Medium Tablet (API 33 ou superior)
+   - Pixel 10 Pro XL
+4. Iniciar o emulador.
+5. Selecionar o dispositivo na barra superior do Android Studio.
+6. Premir **Run** (▶).
+
+###  Em Dispositivo Físico
+
+1. Ativar as **Opções de Programador**.
+2. Ativar a **Depuração USB**.
+3. Ligar o dispositivo ao computador.
+4. Autorizar a depuração quando solicitado.
+5. Selecionar o dispositivo no Android Studio.
+6. Premir **Run** (▶).
+
+---
+
+##  Funcionalidades Principais
+
+- Autenticação de utilizadores.
+- Disponibilização *offline* de moldes, tecidos e cores.
+- Gestão de equipas.
+- Gestão de projetos de equipa: associação de moldes, tecidos e cores, gestão de tarefas e definição de datas de entrega.
+- Notificações com lembretes da aproximação da data de entrega.
+- Funcionamento offline com Room.
+- Sincronização remota com Supabase.
+
+---
+
+##  Notas
+
+- A aplicação pode ser utilizada sem ligação à Internet para a maioria das operações.
+- A sincronização com a Supabase é realizada automaticamente quando existe conexão à rede.
+- As notificações requerem autorização do utilizador em dispositivos com Android 13 ou superior.
+- O uso da aplicação depende da autenticação inicial. Após ser feita uma vez, a app pode ser usada sem necessidade de passar pelo processo de início de sessão.
+
+---
+
+##  Autoras
+
+Projeto desenvolvido no âmbito da unidade curricular de Programação de Dispositivos Móveis (2026/2027), pelas alunas Bernardete Coelho, Inês Menezes e Vitória Sá, na Universidade da Beira Interior. O projeto foi orientado pelo Prof. Dr. Paulo Fazendeiro.
